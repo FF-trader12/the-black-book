@@ -24,20 +24,15 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v4.0.2"
+VERSION = "THE BLACK BOOK v4.0.3"
 LATEST_CHANGES = [
-    "v4.0.2 Stability Patch: scheduler starts on Render import and no longer misses exact minute windows.",
-    "Fixture flow now checks cache first, auto-refreshes when needed, and stores official picks for Morning, Final Call and Bets Closed.",
-    "Morning Briefing now builds from today's actual official picks instead of only old stored records.",
-    "Final Call and Bets Closed now prepare today's stored picks from cache before checking alert windows.",
-    "Admin test commands can be run in the renamed General/Testing topic while member messages there stay ignored.",
-    "General chat is permanently ignored by the bot.",
-    "Football SVR, Football Accas, Football Results and Members Chat routing is locked to topics.",
-    "Scheduler runs 07:30 Morning Briefing, 12:00 Match Day Update, 20:00 Tomorrow Preview + Accas, and 5-minute saved-fixture alerts.",
-    "Final Call and Bets Closed alerts read saved fixtures only, protecting free Odds API credits.",
-    "Local JSON storage added for fixtures, members, stats, alerts, version and cache.",
-    "Duplicate protection added for scheduled posts, welcomes and version updates.",
-    "Admin commands are restricted.",
+    "v4.0.3 Production Scheduler: scheduled jobs now use time-window catch-up logic and are only marked sent after a successful run.",
+    "12:00 Match Day Update can no longer be missed just because Render wakes at 12:01 or later.",
+    "Scheduler errors and task results are stored in scheduler.json for easier debugging.",
+    "Fixture cache flow remains centralised so Morning, Match Day, Tomorrow Preview, Accas, Final Call and Bets Closed stay in sync.",
+    "Final Call and Bets Closed continue to run from saved/cache fixtures only to protect free Odds API credits.",
+    "Manual admin tests remain separated from scheduled production posts.",
+    "General/Testing handling, admin restrictions and topic routing remain locked.",
 ]
 
 
@@ -3671,56 +3666,184 @@ def run_stored_fixture_alerts():
     return {"ok": True, "task": "stored_alerts", "checked": checked, "final_call_sent": sent_final, "bets_closed_sent": sent_closed}
 
 
-# More robust scheduler. It does not rely on hitting the exact minute; if the loop wakes at
-# 07:31 it still sends the 07:30 job once.
-def uk_minutes_now():
+
+# =========================
+# v4.0.3 Production Scheduler Patch
+# Catch-up scheduling, success-only duplicate protection and task logging
+# =========================
+
+SCHEDULER_LOOP_SECONDS = int(os.environ.get("SCHEDULER_LOOP_SECONDS", "30") or 30)
+SCHEDULER_ALERT_INTERVAL_MINUTES = int(os.environ.get("SCHEDULER_ALERT_INTERVAL_MINUTES", "5") or 5)
+
+
+def uk_now_and_minutes():
     uk_now = now_utc().astimezone(ZoneInfo("Europe/London"))
-    return uk_now, uk_now.hour * 60 + uk_now.minute
+    return uk_now, (uk_now.hour * 60) + uk_now.minute
 
 
-def scheduled_time_passed(now_minutes, hour, minute):
-    return now_minutes >= (int(hour) * 60 + int(minute))
+def schedule_minutes(hour, minute):
+    return (int(hour) * 60) + int(minute)
+
+
+def scheduler_key_sent(state, key):
+    return bool(state.get("sent", {}).get(key) or state.get(key))
+
+
+def mark_scheduler_key_sent(state, key, result=None):
+    state.setdefault("sent", {})[key] = {
+        "sent_at": now_utc().isoformat(),
+        "result": result or {},
+    }
+    # Keep old flat key compatibility so /storage or older helper code still sees it.
+    state[key] = now_utc().isoformat()
+    save_scheduler_state(state)
+
+
+def log_scheduler_event(task_name, status="ok", result=None, error=None):
+    state = load_scheduler_state()
+    entry = {
+        "at": now_utc().isoformat(),
+        "task": task_name,
+        "status": status,
+    }
+    if result is not None:
+        try:
+            entry["result"] = result
+        except Exception:
+            entry["result"] = str(result)[:300]
+    if error:
+        entry["error"] = str(error)[:500]
+    state.setdefault("task_log", []).append(entry)
+    state["task_log"] = state["task_log"][-60:]
+    save_scheduler_state(state)
+
+
+def run_task_and_mark_once(task_key, task_name, func):
+    """Run a scheduled task once, but only mark it sent if the task completed.
+
+    v4.0.2 marked tasks as sent before running them. If Telegram/API/cache failed,
+    the scheduler would never retry that task for the day. v4.0.3 fixes that.
+    """
+    state = load_scheduler_state()
+    if scheduler_key_sent(state, task_key):
+        return {"ok": True, "skipped": True, "reason": "already_sent", "task": task_name}
+    result = safe_run_task(task_name, func)
+    ok = bool(isinstance(result, dict) and result.get("ok", True) is not False)
+    if ok:
+        state = load_scheduler_state()
+        mark_scheduler_key_sent(state, task_key, result=result)
+        log_scheduler_event(task_name, "ok", result=result)
+    else:
+        log_scheduler_event(task_name, "error", result=result, error=(result or {}).get("error"))
+    return result
+
+
+def within_schedule_window(now_minutes, start_hour, start_minute, end_minutes=None):
+    start = schedule_minutes(start_hour, start_minute)
+    if now_minutes < start:
+        return False
+    if end_minutes is not None and now_minutes >= end_minutes:
+        return False
+    return True
+
+
+def run_scheduler_tick():
+    if not AUTO_SCHEDULER_ENABLED:
+        return {"ok": True, "enabled": False}
+
+    uk_now, now_minutes = uk_now_and_minutes()
+    date_key = uk_now.strftime("%Y-%m-%d")
+
+    morning_start = schedule_minutes(MORNING_UPDATE_HOUR, MORNING_UPDATE_MINUTE)
+    matchday_start = schedule_minutes(MATCHDAY_UPDATE_HOUR, MATCHDAY_UPDATE_MINUTE)
+    tomorrow_start = schedule_minutes(TOMORROW_PREVIEW_HOUR, TOMORROW_PREVIEW_MINUTE)
+
+    ran = []
+
+    # Alerts run every 5-minute block. This avoids exact-minute misses while still
+    # preventing repeated posts inside the same block.
+    interval = max(1, SCHEDULER_ALERT_INTERVAL_MINUTES)
+    block = now_minutes // interval
+    alert_key = f"alerts|{date_key}|{block:04d}"
+    ran.append(run_task_and_mark_once(alert_key, "alerts", run_stored_fixture_alerts))
+
+    # Morning should not arrive after midday. If Render sleeps through the whole morning,
+    # skip it rather than posting an awkward late "Good Morning".
+    if within_schedule_window(now_minutes, MORNING_UPDATE_HOUR, MORNING_UPDATE_MINUTE, end_minutes=matchday_start):
+        ran.append(run_task_and_mark_once(f"morning|{date_key}", "morning", run_morning_message))
+
+    # Match Day Update should catch up any time from 12:00 until the 20:00 preview window.
+    if within_schedule_window(now_minutes, MATCHDAY_UPDATE_HOUR, MATCHDAY_UPDATE_MINUTE, end_minutes=tomorrow_start):
+        ran.append(run_task_and_mark_once(f"matchday_update|{date_key}", "matchday_update", run_matchday_update_stable))
+
+    # Tomorrow Preview + Accas should catch up any time after 20:00, once only.
+    if within_schedule_window(now_minutes, TOMORROW_PREVIEW_HOUR, TOMORROW_PREVIEW_MINUTE):
+        ran.append(run_task_and_mark_once(f"tomorrow_preview|{date_key}", "tomorrow_preview", run_tomorrow_preview_stable))
+
+    return {"ok": True, "at_uk": uk_now.isoformat(), "ran": ran}
 
 
 def run_internal_scheduler_loop():
     while True:
         try:
-            if not AUTO_SCHEDULER_ENABLED:
-                time.sleep(60)
-                continue
-            uk_now, now_minutes = uk_minutes_now()
-            date_key = uk_now.strftime("%Y-%m-%d")
-            state = load_scheduler_state()
-            alert_block = uk_now.minute // 5
-            alert_key = f"alerts|{date_key}|{uk_now.hour:02d}|{alert_block:02d}"
-            if scheduler_due_once(state, alert_key):
-                safe_run_task("alerts", run_stored_fixture_alerts)
-            if scheduled_time_passed(now_minutes, MORNING_UPDATE_HOUR, MORNING_UPDATE_MINUTE):
-                if scheduler_due_once(state, f"morning|{date_key}"):
-                    safe_run_task("morning", run_morning_message)
-            if scheduled_time_passed(now_minutes, MATCHDAY_UPDATE_HOUR, MATCHDAY_UPDATE_MINUTE):
-                if scheduler_due_once(state, f"matchday_update|{date_key}"):
-                    safe_run_task("matchday_update", run_matchday_update_stable)
-            if scheduled_time_passed(now_minutes, TOMORROW_PREVIEW_HOUR, TOMORROW_PREVIEW_MINUTE):
-                if scheduler_due_once(state, f"tomorrow_preview|{date_key}"):
-                    safe_run_task("tomorrow_preview", run_tomorrow_preview_stable)
+            run_scheduler_tick()
         except Exception as exc:
-            # Persist scheduler errors so /storage or Render logs are not the only place to debug.
-            try:
-                state = load_scheduler_state()
-                state.setdefault("errors", []).append({"at": now_utc().isoformat(), "error": str(exc)[:300]})
-                state["errors"] = state["errors"][-20:]
-                save_scheduler_state(state)
-            except Exception:
-                pass
-        time.sleep(45)
+            log_scheduler_event("scheduler_loop", "error", error=exc)
+        time.sleep(max(10, SCHEDULER_LOOP_SECONDS))
+
+
+# Replace safe_run_task with a version that logs exceptions and never hides them silently.
+def safe_run_task(task_name, func):
+    try:
+        result = func()
+        if isinstance(result, dict):
+            return result
+        return {"ok": True, "task": task_name, "result": result}
+    except Exception as exc:
+        log_scheduler_event(task_name, "error", error=exc)
+        return {"ok": False, "task": task_name, "error": str(exc)}
+
+
+# Admin-visible scheduler status for /storage and future debug commands.
+def build_scheduler_status_message():
+    state = load_scheduler_state()
+    sent = state.get("sent", {}) if isinstance(state.get("sent", {}), dict) else {}
+    log = state.get("task_log", []) if isinstance(state.get("task_log", []), list) else []
+    uk_now, _ = uk_now_and_minutes()
+    lines = [
+        "🕒 <b>THE BLACK BOOK SCHEDULER</b>",
+        "",
+        f"Version: <b>{VERSION}</b>",
+        f"UK time: <b>{uk_now.strftime('%d %b %Y %H:%M')}</b>",
+        f"Enabled: <b>{AUTO_SCHEDULER_ENABLED}</b>",
+        "",
+        "<b>Today’s sent keys</b>",
+    ]
+    today = uk_now.strftime("%Y-%m-%d")
+    todays = [k for k in sent.keys() if today in k]
+    if todays:
+        for key in sorted(todays)[-12:]:
+            lines.append(f"• <code>{key}</code>")
+    else:
+        lines.append("No scheduled tasks marked sent today yet.")
+    lines.append("")
+    lines.append("<b>Recent scheduler log</b>")
+    if log:
+        for item in log[-8:]:
+            lines.append(f"• {item.get('at', '')[:16]} — {item.get('task')} — {item.get('status')}")
+    else:
+        lines.append("No scheduler log yet.")
+    return "\n".join(lines)
 
 
 # Start scheduler when imported by Render/Gunicorn as well as when run directly.
 try:
     start_internal_scheduler()
-except Exception:
-    pass
+except Exception as exc:
+    try:
+        log_scheduler_event("scheduler_start", "error", error=exc)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
