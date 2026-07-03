@@ -24,8 +24,13 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v4.0.1"
+VERSION = "THE BLACK BOOK v4.0.2"
 LATEST_CHANGES = [
+    "v4.0.2 Stability Patch: scheduler starts on Render import and no longer misses exact minute windows.",
+    "Fixture flow now checks cache first, auto-refreshes when needed, and stores official picks for Morning, Final Call and Bets Closed.",
+    "Morning Briefing now builds from today's actual official picks instead of only old stored records.",
+    "Final Call and Bets Closed now prepare today's stored picks from cache before checking alert windows.",
+    "Admin test commands can be run in the renamed General/Testing topic while member messages there stay ignored.",
     "General chat is permanently ignored by the bot.",
     "Football SVR, Football Accas, Football Results and Members Chat routing is locked to topics.",
     "Scheduler runs 07:30 Morning Briefing, 12:00 Match Day Update, 20:00 Tomorrow Preview + Accas, and 5-minute saved-fixture alerts.",
@@ -3197,10 +3202,12 @@ def telegram_webhook():
         from_user = message.get("from", {}) or {}
         from_user_id = from_user.get("id")
 
-        # General chat is permanently closed in v4.0.1.
-        # In Telegram forum groups, General messages have no message_thread_id.
+        # General has been renamed as the private Testing topic.
+        # Telegram sends the original General topic with no message_thread_id.
+        # Members/non-admins are still ignored here, but admins can run test commands.
         if chat_type in ("group", "supergroup") and thread_id is None:
-            return jsonify({"ok": True, "ignored": "general_chat_closed"}), 200
+            if not text.startswith("/") or not is_admin_user(from_user_id):
+                return jsonify({"ok": True, "ignored": "testing_topic_admin_only"}), 200
 
         if not text.startswith("/"):
             return jsonify({"ok": True, "ignored": "not_a_command"}), 200
@@ -3208,7 +3215,7 @@ def telegram_webhook():
         command = text.split()[0]
         args_text = text[len(command):].strip()
 
-        admin_prefixes = ("/score", "/settings", "/chatid", "/versionupdate", "/storage", "/morning", "/routes")
+        admin_prefixes = ("/score", "/settings", "/chatid", "/versionupdate", "/storage", "/morning", "/routes", "/welcome", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate")
         if lower_text.startswith(admin_prefixes) and not is_admin_user(from_user_id):
             tg_response = send_telegram_message(chat_id, admin_only_message(), thread_id=thread_id)
             return jsonify({"ok": tg_response.status_code == 200, "telegram_status": tg_response.status_code}), 200
@@ -3230,11 +3237,17 @@ def telegram_webhook():
         elif lower_text.startswith("/help"):
             tg_response = send_telegram_message(chat_id, build_help_message(), thread_id=thread_id)
         elif lower_text.startswith("/welcome"):
-            send_to_members_chat(build_member_welcome_message("everyone"))
-            tg_response = send_telegram_message(chat_id, "👋 Welcome message sent to Members chat.", thread_id=thread_id)
+            if is_testing_topic(thread_id):
+                tg_response = send_telegram_message(chat_id, build_member_welcome_message("test member"), thread_id=thread_id)
+            else:
+                send_to_members_chat(build_member_welcome_message("everyone"))
+                tg_response = send_telegram_message(chat_id, "👋 Welcome message sent to Members chat.", thread_id=thread_id)
         elif lower_text.startswith("/morning"):
-            run_morning_message()
-            tg_response = send_telegram_message(chat_id, "☀️ Morning message sent.", thread_id=thread_id)
+            if is_testing_topic(thread_id):
+                tg_response = send_telegram_message(chat_id, build_morning_message(), thread_id=thread_id)
+            else:
+                run_morning_message()
+                tg_response = send_telegram_message(chat_id, "☀️ Morning message sent.", thread_id=thread_id)
         elif lower_text.startswith("/storage"):
             tg_response = send_telegram_message(chat_id, build_storage_status_message(), thread_id=thread_id)
         elif lower_text.startswith("/fixturestore"):
@@ -3314,6 +3327,400 @@ def telegram_webhook():
             pass
         return jsonify({"ok": False, "error": str(e)}), 500
 
+
+
+# =========================
+# v4.0.2 Stability Patch
+# Central fixture/cache flow, Render-safe scheduler and fixed alerts
+# =========================
+
+# The original Telegram General topic is now used as the admin Testing topic.
+# Telegram usually sends that topic with message_thread_id=None. Production scheduled
+# posts still use explicit topic IDs, so they do not post into Testing/General.
+TESTING_TOPIC_ID = int(os.environ.get("TESTING_TOPIC_ID", "0") or 0)
+
+
+def is_testing_topic(thread_id):
+    if thread_id is None:
+        return True
+    try:
+        return int(thread_id) == int(TESTING_TOPIC_ID)
+    except Exception:
+        return False
+
+
+# Override the earlier General blocker. General/Testing is allowed for command replies,
+# but scheduled production functions never use thread_id=None.
+def is_general_chat_target(chat_id, thread_id):
+    return False
+
+
+def london_date_for_event(event):
+    dt = parse_event_datetime(event.get("commence_time"))
+    if not dt:
+        return None
+    return dt.astimezone(ZoneInfo("Europe/London")).date()
+
+
+# Override date matching so scans use UK calendar dates, not raw UTC date.
+def event_is_on_date(event, target_date):
+    event_date = london_date_for_event(event)
+    return bool(event_date and event_date == target_date)
+
+
+def get_events_for_date(target_date=None, sport_keys=None, allow_refresh=True, max_age_hours=18):
+    """Single source of truth for fixture loading.
+
+    1. Try cache first.
+    2. If cache is missing/stale and refresh is allowed, call Odds API once.
+    3. Save the API response back into cache.
+    """
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    events, errors = read_football_cache(target_date, sport_keys, max_age_hours=max_age_hours)
+    if events is not None:
+        return events, errors, "cache"
+    if not allow_refresh:
+        return [], errors or ["cache missing and refresh disabled"], "cache_missing"
+    events, errors = refresh_football_cache(target_date, sport_keys)
+    return events, errors, "api"
+
+
+def build_rows_from_events(events, source="scan", store=True, threshold=None, limit=None):
+    rows = []
+    threshold = get_score_threshold() if threshold is None else int(threshold)
+    for event in events or []:
+        scored = score_football_event(event)
+        if not scored:
+            continue
+        setup = select_best_setup(scored)
+        assessed_score = fixture_assessment_score(scored, setup)
+        if assessed_score < threshold:
+            continue
+        message = build_football_setup_message(scored)
+        if not message:
+            continue
+        record = None
+        if store:
+            record = store_qualifying_fixture(event, setup, assessed_score, source=source)
+        scored["message"] = message
+        scored["assessment_score"] = assessed_score
+        scored["setup"] = setup
+        rows.append({
+            "event": event,
+            "scored": scored,
+            "setup": setup,
+            "score": assessed_score,
+            "message": message,
+            "record": record,
+            "pick": choose_bot_pick(setup),
+        })
+    rows.sort(key=lambda r: r.get("score", 0), reverse=True)
+    if limit:
+        return rows[:limit]
+    return rows
+
+
+# Override scanner so manual scans also populate fixture store for Morning / Final Call / Bets Closed.
+def scan_football(target_date=None, sport_keys=None):
+    target_date = target_date or london_today()
+    events, errors, source = get_events_for_date(target_date, sport_keys, allow_refresh=True)
+    rows = build_rows_from_events(events, source="scan", store=True, threshold=get_score_threshold(), limit=MAX_FOOTBALL_POSTS)
+    scored_events = [row["scored"] for row in rows]
+    return scored_events, errors, len(events)
+
+
+# Override score preview to use cache/refresh rather than raw API every time.
+def scan_all_football_scores(limit=10, target_date=None, sport_keys=None):
+    target_date = target_date or london_today()
+    events, errors, source = get_events_for_date(target_date, sport_keys, allow_refresh=True)
+    scored_events = []
+    for event in events:
+        scored = score_football_event(event)
+        if scored:
+            setup = select_best_setup(scored)
+            scored["assessment_score"] = fixture_assessment_score(scored, setup)
+            scored_events.append(scored)
+    scored_events.sort(key=lambda item: item.get("assessment_score", item["score"]), reverse=True)
+    return scored_events[:limit], errors, len(events)
+
+
+# Override fixture builder so scheduled jobs use cache first, API only when required.
+def build_and_store_fixtures(target_date, source="scan", allow_refresh=True):
+    target_date = target_date or london_today()
+    events, errors, data_source = get_events_for_date(target_date, FOOTBALL_SPORT_KEYS, allow_refresh=allow_refresh)
+    rows = build_rows_from_events(events, source=source, store=True, threshold=get_score_threshold())
+    return rows, events, errors
+
+
+def active_stored_records_for_date(target_date):
+    store = load_fixture_store()
+    active = []
+    for record in store.get("fixtures", {}).values():
+        kickoff = parse_event_datetime(record.get("commence_time"))
+        if kickoff and kickoff.astimezone(ZoneInfo("Europe/London")).date() == target_date:
+            active.append(record)
+    active.sort(key=lambda r: parse_event_datetime(r.get("commence_time")) or now_utc())
+    return active
+
+
+# Override Morning Briefing. It now self-primes today's fixtures if not already stored.
+def build_morning_message():
+    today = london_today()
+    rows, events, errors = build_and_store_fixtures(today, source="morning", allow_refresh=True)
+    active_today = active_stored_records_for_date(today)
+    safe = sum(1 for r in active_today if (r.get("bot_pick") or {}).get("key") == "safe")
+    value = sum(1 for r in active_today if (r.get("bot_pick") or {}).get("key") == "value")
+    risky = sum(1 for r in active_today if (r.get("bot_pick") or {}).get("key") == "risky")
+    lines = [
+        "☀️ <b>GOOD MORNING</b>",
+        "",
+        "📚 <b>THE BLACK BOOK</b>",
+        "",
+        "Today’s card is ready to follow.",
+        "",
+        f"⚽ Fixtures Checked: <b>{len(events)}</b>",
+        f"⚽ Official Picks: <b>{len(active_today)}</b>",
+        f"🟢 Safe: <b>{safe}</b>",
+        f"🟡 Value: <b>{value}</b>",
+        f"🔴 Risky: <b>{risky}</b>",
+    ]
+    if active_today:
+        top = sorted(active_today, key=lambda r: int(r.get("assessment_score", 0) or 0), reverse=True)[0]
+        pick = top.get("bot_pick") or {}
+        combo = pick.get("combo") or {}
+        lines.extend([
+            "",
+            "🔥 <b>Highest Rated</b>",
+            f"{fixture_display(top.get('home_team'), top.get('away_team'))}",
+            f"Score: <b>{int(top.get('assessment_score', 0) or 0)}/100</b>",
+            f"{pick.get('label', 'Official Pick')}",
+            f"{compact_legs(combo.get('leg_names', []))}",
+        ])
+    else:
+        lines.extend(["", "No official picks are live yet. The bot will keep checking the saved card."])
+    if errors:
+        lines.append("")
+        lines.append("<b>API notes:</b>")
+        for err in errors[:4]:
+            lines.append(f"• {err}")
+    lines.extend(["", "━━━━━━━━━━━━━━", "📚 The Black Book", "Find The Edge."])
+    return "\n".join(lines)
+
+
+# Override preview command to use central cache flow and store qualifying picks for alerts.
+def build_previewfootball_message(limit=5, target_date=None, sport_keys=None, league_key=None):
+    target_date = target_date or london_today()
+    events, errors, data_source = get_events_for_date(target_date, sport_keys, allow_refresh=True)
+    rows = []
+    for event in events:
+        scored = score_football_event(event)
+        if not scored:
+            continue
+        setup = select_best_setup(scored)
+        assessed_score = fixture_assessment_score(scored, setup)
+        if assessed_score >= get_score_threshold():
+            store_qualifying_fixture(event, setup, assessed_score, source="preview")
+        rows.append({"event": event, "setup": setup, "assessed_score": assessed_score})
+    rows.sort(key=lambda r: (r["assessed_score"], r["setup"].get("best_combo_score", 0)), reverse=True)
+    lines = [
+        "🧠 <b>THE BLACK BOOK PREVIEW</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Fixtures: <b>{len(events)}</b>",
+        f"Post score: <b>{get_score_threshold()}</b>",
+        f"Source: <b>{data_source}</b>",
+        "",
+    ]
+    if not rows:
+        lines.append("No scorable fixtures found.")
+    else:
+        for index, row in enumerate(rows[:limit], start=1):
+            event = row["event"]
+            setup = row["setup"]
+            status = "✅ POST" if row["assessed_score"] >= get_score_threshold() else "❌ NO POST"
+            pick = setup.get("value") or setup.get("safe") or setup.get("risky")
+            pick_text = "None"
+            if pick:
+                pick_text = f"{compact_legs(pick['leg_names'])} @ {format_odds(pick['odds'])}"
+            lines.append(
+                f"<b>{index}. {fixture_display(event.get('home_team'), event.get('away_team'))}</b>\n"
+                f"{status} | Fixture <b>{row['assessed_score']}/100</b> | Combo <b>{setup.get('best_combo_score', 0)}/100</b>\n"
+                f"Pick: {pick_text}\n"
+            )
+    if errors:
+        lines.append("<b>API notes:</b>")
+        for err in errors[:4]:
+            lines.append(f"• {err}")
+    return "\n".join(lines)
+
+
+# Override matchday update so the posted message and stored fixtures come from the same data.
+def build_matchday_update_message():
+    target_date = london_today()
+    rows, events, errors = build_and_store_fixtures(target_date, source="matchday_update", allow_refresh=True)
+    lines = [
+        "📚 <b>THE BLACK BOOK</b>",
+        "🕛 <b>MATCH DAY UPDATE</b>",
+        "",
+        f"📅 Date: <b>{scan_date_label(target_date)}</b>",
+        f"Fixtures checked: <b>{len(events)}</b>",
+        f"Active setups: <b>{len(rows)}</b>",
+        "",
+    ]
+    if not rows:
+        lines.append("No active qualifying setups found.")
+    else:
+        top = rows[0]
+        event = top["event"]
+        lines.append("🔥 <b>Current Top Setup</b>")
+        lines.append(f"{fixture_display(event.get('home_team'), event.get('away_team'))}")
+        lines.append(f"Fixture: <b>{top['score']}/100</b>")
+        if top.get("pick"):
+            lines.append(f"🎯 BOT PICK: <b>{top['pick']['label']}</b>")
+            lines.append(compact_legs(top["pick"]["combo"]["leg_names"]))
+        lines.append("\nNo unnecessary changes unless the data moves clearly.")
+    if errors:
+        lines.append("")
+        lines.append("<b>API notes:</b>")
+        for err in errors[:4]:
+            lines.append(f"• {err}")
+    lines.extend(["━━━━━━━━━━━━━━", "📚 The Black Book", "Find The Edge."])
+    return "\n".join(lines)
+
+
+def run_matchday_update_stable():
+    message = build_matchday_update_message()
+    send_to_football_topic(message)
+    return {"ok": True, "task": "matchday_update"}
+
+
+# Override Tomorrow Preview so one run builds/stores tomorrow and posts accas from same cache.
+def build_tomorrow_preview_message_stored():
+    target_date = london_tomorrow()
+    rows, events, errors = build_and_store_fixtures(target_date, source="tomorrow_preview", allow_refresh=True)
+    lines = [
+        "📚 <b>THE BLACK BOOK</b>",
+        "🌙 <b>TOMORROW'S PREVIEW</b>",
+        "",
+        f"📅 Date: <b>{scan_date_label(target_date)}</b>",
+        f"Fixtures checked: <b>{len(events)}</b>",
+        f"Official picks: <b>{len(rows)}</b>",
+        "",
+    ]
+    if not rows:
+        lines.append("No qualifying official picks found for tomorrow yet.")
+    else:
+        for index, row in enumerate(rows[:5], start=1):
+            event = row["event"]
+            pick = row.get("pick")
+            pick_text = "No official pick"
+            if pick:
+                pick_text = f"{pick['label']} — {compact_legs(pick['combo']['leg_names'])}"
+            lines.append(f"<b>{index}. {fixture_display(event.get('home_team'), event.get('away_team'))}</b>\n🔥 Score: <b>{row['score']}/100</b>\n🏆 Official Pick: {pick_text}\n")
+    if errors:
+        lines.append("<b>API notes:</b>")
+        for err in errors[:4]:
+            lines.append(f"• {err}")
+    lines.extend(["━━━━━━━━━━━━━━", "Accas are posted in ⚽ Football Accas.", "Alerts are now scheduled from saved fixtures.", "📚 The Black Book", "Find The Edge."])
+    return "\n".join(lines), rows
+
+
+# Prepare stored picks from cache without calling Odds API. Used by the 5-minute alert loop.
+def prime_today_store_from_cache_only():
+    today = london_today()
+    events, errors, source = get_events_for_date(today, FOOTBALL_SPORT_KEYS, allow_refresh=False, max_age_hours=24)
+    if events:
+        build_rows_from_events(events, source="alert_cache_prime", store=True, threshold=get_score_threshold())
+    return len(events), errors
+
+
+# Override alert loop. It is cache-only, but first converts cached raw events into stored official picks.
+def run_stored_fixture_alerts():
+    prime_today_store_from_cache_only()
+    store = load_fixture_store()
+    sent_final = 0
+    sent_closed = 0
+    checked = 0
+    for key, record in list(store.get("fixtures", {}).items()):
+        kickoff = parse_event_datetime(record.get("commence_time"))
+        if not kickoff or kickoff.astimezone(ZoneInfo("Europe/London")).date() != london_today():
+            continue
+        mins = minutes_until_record_kickoff(record)
+        if mins is None or mins < -180:
+            continue
+        checked += 1
+        event = record_to_event(record)
+        setup = record_to_setup(record)
+        score = int(record.get("assessment_score", 0) or 0)
+        final_lower = FINAL_CALL_MINUTES_BEFORE - FINAL_CALL_WINDOW_MINUTES
+        final_upper = FINAL_CALL_MINUTES_BEFORE + FINAL_CALL_WINDOW_MINUTES
+        if not record.get("final_call_sent") and final_lower <= mins <= final_upper:
+            send_to_football_topic(build_final_call_message(event, setup, score))
+            record["final_call_sent"] = True
+            record["final_call_sent_at"] = now_utc().isoformat()
+            sent_final += 1
+        if not record.get("bets_closed_sent") and -BETS_CLOSED_WINDOW_MINUTES <= mins <= BETS_CLOSED_WINDOW_MINUTES:
+            send_to_football_topic(build_bets_closed_message(event, setup))
+            record["bets_closed_sent"] = True
+            record["bets_closed_sent_at"] = now_utc().isoformat()
+            sent_closed += 1
+        store["fixtures"][key] = record
+    save_fixture_store(store)
+    return {"ok": True, "task": "stored_alerts", "checked": checked, "final_call_sent": sent_final, "bets_closed_sent": sent_closed}
+
+
+# More robust scheduler. It does not rely on hitting the exact minute; if the loop wakes at
+# 07:31 it still sends the 07:30 job once.
+def uk_minutes_now():
+    uk_now = now_utc().astimezone(ZoneInfo("Europe/London"))
+    return uk_now, uk_now.hour * 60 + uk_now.minute
+
+
+def scheduled_time_passed(now_minutes, hour, minute):
+    return now_minutes >= (int(hour) * 60 + int(minute))
+
+
+def run_internal_scheduler_loop():
+    while True:
+        try:
+            if not AUTO_SCHEDULER_ENABLED:
+                time.sleep(60)
+                continue
+            uk_now, now_minutes = uk_minutes_now()
+            date_key = uk_now.strftime("%Y-%m-%d")
+            state = load_scheduler_state()
+            alert_block = uk_now.minute // 5
+            alert_key = f"alerts|{date_key}|{uk_now.hour:02d}|{alert_block:02d}"
+            if scheduler_due_once(state, alert_key):
+                safe_run_task("alerts", run_stored_fixture_alerts)
+            if scheduled_time_passed(now_minutes, MORNING_UPDATE_HOUR, MORNING_UPDATE_MINUTE):
+                if scheduler_due_once(state, f"morning|{date_key}"):
+                    safe_run_task("morning", run_morning_message)
+            if scheduled_time_passed(now_minutes, MATCHDAY_UPDATE_HOUR, MATCHDAY_UPDATE_MINUTE):
+                if scheduler_due_once(state, f"matchday_update|{date_key}"):
+                    safe_run_task("matchday_update", run_matchday_update_stable)
+            if scheduled_time_passed(now_minutes, TOMORROW_PREVIEW_HOUR, TOMORROW_PREVIEW_MINUTE):
+                if scheduler_due_once(state, f"tomorrow_preview|{date_key}"):
+                    safe_run_task("tomorrow_preview", run_tomorrow_preview_stable)
+        except Exception as exc:
+            # Persist scheduler errors so /storage or Render logs are not the only place to debug.
+            try:
+                state = load_scheduler_state()
+                state.setdefault("errors", []).append({"at": now_utc().isoformat(), "error": str(exc)[:300]})
+                state["errors"] = state["errors"][-20:]
+                save_scheduler_state(state)
+            except Exception:
+                pass
+        time.sleep(45)
+
+
+# Start scheduler when imported by Render/Gunicorn as well as when run directly.
+try:
+    start_internal_scheduler()
+except Exception:
+    pass
 
 
 if __name__ == "__main__":
