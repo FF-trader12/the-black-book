@@ -26,6 +26,7 @@ ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
 VERSION = "THE BLACK BOOK v5.2.0"
 LATEST_CHANGES = [
+    "v5.3.1 Specials Combo Engine added: /findspecials now builds 2-leg and 3-leg alternative-market combinations with clear scoring reasons, and /specials posts qualifying Specials to the Specials topic.",
     "v5.3.0 Odds API integration now follows the official v4 event flow: events -> event markets -> event odds for Specials diagnostics and posting.",
     "v5.3.0 /findspecials automatically discovers markets before scoring candidates; /discovermarkets remains admin diagnostics only.",
     "v5.3.0 Specials now use event-specific market keys returned by Odds API instead of guessed league-level market requests.",
@@ -6338,7 +6339,7 @@ def telegram_webhook_v41():
         lower_text = text.lower()
         command = text.split()[0]
         args_text = text[len(command):].strip()
-        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/forcespecials", "/reloadfixtures", "/settle", "/resultcheck", "/marketsfootball", "/discovermarkets", "/findspecials", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
+        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/forcespecials", "/specials", "/reloadfixtures", "/settle", "/resultcheck", "/marketsfootball", "/discovermarkets", "/findspecials", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
         if lower_text.startswith(admin_prefixes) and not is_admin_user(from_user_id):
             return jsonify({"ok": True, "ignored": "admin_only"}), 200
         tg_response = None
@@ -6398,7 +6399,7 @@ def telegram_webhook_v41():
             tg_response = send_admin_reply(build_marketsfootball_message(args_text or "today"))
         elif lower_text.startswith("/findspecials") or lower_text.startswith("/specialscheck"):
             tg_response = send_admin_reply(build_findspecials_message(args_text or "today"))
-        elif lower_text.startswith("/forcespecials") or lower_text.startswith("/postspecials"):
+        elif lower_text.startswith("/forcespecials") or lower_text.startswith("/postspecials") or lower_text.startswith("/specials"):
             tg_response = send_admin_reply(force_specials_post(args_text or "today"))
         elif lower_text.startswith("/testspecials") or lower_text.startswith("/specialstest"):
             tg_response = send_admin_reply(build_specials_test_message() + "\n\n<i>Testing only. Use /forcespecials tomorrow to post real qualifying Specials into ⭐ Specials.</i>")
@@ -6967,6 +6968,406 @@ def force_specials_post(args_text=""):
         lines.append("Nothing posted. Run <code>/findspecials</code> to see discovered markets and candidate scores.")
     return "\n".join(lines)
 
+
+
+# ============================================================
+# v5.3.1 Specials Combo Engine override
+# - Builds 2/3 leg combinations from discovered event-special markets
+# - Keeps /findspecials diagnostic and /specials posting aligned with v5.3 event flow
+# ============================================================
+
+SPECIALS_COMBO_MIN_SCORE = int(os.environ.get("SPECIALS_COMBO_MIN_SCORE", str(SPECIALS_MIN_SCORE)) or SPECIALS_MIN_SCORE)
+SPECIALS_COMBO_MAX_LEGS = int(os.environ.get("SPECIALS_COMBO_MAX_LEGS", "3") or 3)
+SPECIALS_COMBO_MIN_ODDS = float(os.environ.get("SPECIALS_COMBO_MIN_ODDS", "2.0") or 2.0)
+SPECIALS_COMBO_MAX_ODDS = float(os.environ.get("SPECIALS_COMBO_MAX_ODDS", "8.5") or 8.5)
+SPECIALS_USE_COMBOS_FIRST = os.environ.get("SPECIALS_USE_COMBOS_FIRST", "true").lower() in ("1", "true", "yes", "on")
+
+
+def _special_market_family(market_key):
+    key = str(market_key or "").lower()
+    if "shot" in key:
+        return "shots"
+    if "corner" in key:
+        return "corners"
+    if "card" in key or "booking" in key:
+        return "cards"
+    if "assist" in key:
+        return "assists"
+    if "goal" in key or "scorer" in key:
+        return "goalscorer"
+    if "foul" in key:
+        return "fouls"
+    return key.split("_")[0] if key else "market"
+
+
+def _special_leg_text(candidate):
+    return str(candidate.get("selection") or "Special selection").strip()
+
+
+def _special_decimal(candidate):
+    try:
+        return float(candidate.get("best_price") or candidate.get("odds") or 0)
+    except Exception:
+        return 0.0
+
+
+def _special_combo_odds(legs):
+    odds = 1.0
+    for leg in legs or []:
+        price = _special_decimal(leg)
+        if price <= 1:
+            return 0.0
+        odds *= price
+    return round(odds, 2)
+
+
+def _special_combo_value_score(odds):
+    try:
+        odds = float(odds)
+    except Exception:
+        return 0
+    if SPECIALS_COMBO_MIN_ODDS <= odds <= 4.5:
+        return 96
+    if 4.5 < odds <= SPECIALS_COMBO_MAX_ODDS:
+        return 88
+    if 1.55 <= odds < SPECIALS_COMBO_MIN_ODDS:
+        return 64
+    if SPECIALS_COMBO_MAX_ODDS < odds <= 12:
+        return 58
+    return 30
+
+
+def _special_combo_is_valid(legs):
+    if not legs or len(legs) < 2:
+        return False
+    event_keys = {(l.get("sport_key"), l.get("event_id") or (l.get("fixture"), l.get("kickoff_time"))) for l in legs}
+    if len(event_keys) > 1:
+        return False
+    seen = set()
+    family_counts = {}
+    for leg in legs:
+        sel_key = (str(leg.get("market_key")), str(leg.get("selection")))
+        if sel_key in seen:
+            return False
+        seen.add(sel_key)
+        fam = _special_market_family(leg.get("market_key"))
+        family_counts[fam] = family_counts.get(fam, 0) + 1
+    # Avoid building a card from three near-identical outcomes from the same market family.
+    if len(legs) >= 3 and max(family_counts.values() or [0]) >= 3:
+        return False
+    return True
+
+
+def assess_special_combo(legs):
+    legs = list(legs or [])
+    if not _special_combo_is_valid(legs):
+        return None
+    odds = _special_combo_odds(legs)
+    if odds <= 1:
+        return None
+    avg_score = sum(int(l.get("score", 0) or 0) for l in legs) / len(legs)
+    avg_bookmakers = sum(int(l.get("bookmaker_count", 0) or 0) for l in legs) / len(legs)
+    families = {_special_market_family(l.get("market_key")) for l in legs}
+    diversity_score = 92 if len(families) >= 2 else 76
+    value_score = _special_combo_value_score(odds)
+    coverage_score = 92 if avg_bookmakers >= 5 else (82 if avg_bookmakers >= 3 else 68)
+    risk_penalty = 0
+    if len(legs) >= 3:
+        risk_penalty += 7
+    if odds > SPECIALS_COMBO_MAX_ODDS:
+        risk_penalty += 18
+    elif odds > 6.5:
+        risk_penalty += 6
+    if len(families) == 1:
+        risk_penalty += 8
+    final_score = round((avg_score * 0.46) + (value_score * 0.24) + (diversity_score * 0.18) + (coverage_score * 0.12) - risk_penalty)
+    final_score = max(0, min(100, int(final_score)))
+    first = legs[0]
+    reasons = [
+        "Built from event-specific markets discovered from Odds API",
+        "Combination scored on price range, market diversity and bookmaker coverage",
+    ]
+    if len(families) >= 2:
+        reasons.append("Uses different Special market families instead of repeating one angle")
+    else:
+        reasons.append("Same market family, so the risk penalty is higher")
+    if SPECIALS_COMBO_MIN_ODDS <= odds <= SPECIALS_COMBO_MAX_ODDS:
+        reasons.append("Combined odds sit inside the Specials target range")
+    else:
+        reasons.append("Combined odds sit outside the ideal range, so score is reduced")
+    return {
+        "kind": "combo",
+        "event": first.get("event"),
+        "fixture": first.get("fixture"),
+        "home_team": first.get("home_team"),
+        "away_team": first.get("away_team"),
+        "kickoff_time": first.get("kickoff_time"),
+        "sport_key": first.get("sport_key"),
+        "market_key": "combo:" + "+".join(sorted(families)),
+        "selection": " + ".join(_special_leg_text(l) for l in legs),
+        "legs": legs,
+        "best_price": odds,
+        "score": final_score,
+        "reasons": reasons[:5],
+        "bookmaker_count": int(round(avg_bookmakers)),
+        "type": "💎 SPECIALS COMBO",
+        "combo_components": {
+            "average_leg_score": int(round(avg_score)),
+            "value_score": int(value_score),
+            "diversity_score": int(diversity_score),
+            "coverage_score": int(coverage_score),
+            "risk_penalty": int(risk_penalty),
+        },
+    }
+
+
+def build_special_combos_from_candidates(candidates, max_combos=20):
+    by_event = {}
+    for c in candidates or []:
+        # Keep only credible legs; combinations should be built from strong singles, not every available outcome.
+        if int(c.get("score", 0) or 0) < max(72, SPECIALS_MIN_SCORE - 14):
+            continue
+        event_key = (c.get("sport_key"), c.get("event_id") or c.get("fixture"), c.get("kickoff_time"))
+        by_event.setdefault(event_key, []).append(c)
+    combos = []
+    for _event_key, legs in by_event.items():
+        legs = sorted(legs, key=lambda x: (int(x.get("score", 0) or 0), int(x.get("bookmaker_count", 0) or 0), float(x.get("best_price", 0) or 0)), reverse=True)[:12]
+        for size in range(2, min(SPECIALS_COMBO_MAX_LEGS, len(legs)) + 1):
+            for parts in itertools.combinations(legs, size):
+                combo = assess_special_combo(parts)
+                if not combo:
+                    continue
+                # Prefer reasonable combo odds. Allow diagnostics to show some outside range but reduce score.
+                if combo.get("best_price", 0) <= 1:
+                    continue
+                combos.append(combo)
+    # De-dupe by fixture/selection text.
+    unique = {}
+    for combo in combos:
+        key = (combo.get("fixture"), combo.get("selection"))
+        if key not in unique or int(combo.get("score", 0)) > int(unique[key].get("score", 0)):
+            unique[key] = combo
+    combos = list(unique.values())
+    combos.sort(key=lambda c: (int(c.get("score", 0) or 0), _special_combo_odds(c.get("legs", []))), reverse=True)
+    return combos[:max_combos]
+
+
+def build_special_card(candidate):
+    score = int(candidate.get("score", 0) or 0)
+    odds = float(candidate.get("best_price", 0) or 0)
+    is_combo = candidate.get("kind") == "combo" or bool(candidate.get("legs"))
+    header_type = candidate.get("type", "📈 MARKET SPECIAL")
+    lines = [
+        "⭐ <b>THE BLACK BOOK SPECIAL</b>",
+        "━━━━━━━━━━━━━━",
+        "",
+        f"{header_type}",
+        "",
+        f"<b>{fixture_display(candidate.get('home_team'), candidate.get('away_team'))}</b>",
+        f"🏆 {compact_league_name(candidate.get('sport_key'))} | 🕒 {kickoff_text(candidate.get('kickoff_time'))}",
+        "",
+    ]
+    if is_combo:
+        lines.append("<b>🎯 Special Combination</b>")
+        for i, leg in enumerate(candidate.get("legs", []), start=1):
+            lines.append(f"{i}. {_special_leg_text(leg)} — {format_odds(_special_decimal(leg))}")
+        lines.append("")
+        lines.append(f"📊 Combined Odds: <b>{format_odds(odds)}</b>")
+    else:
+        lines.append(f"🎯 <b>{candidate.get('selection')}</b>")
+        lines.append(f"📊 Odds: <b>{format_odds(odds)}</b>")
+    lines.extend([
+        f"💎 Rating: <b>{special_rating(score)}</b>",
+        f"🧠 Special Score: <b>{score}/100</b>",
+    ])
+    if candidate.get("combo_components"):
+        cc = candidate.get("combo_components", {})
+        lines.extend([
+            "",
+            "<b>Decision Score</b>",
+            f"• Leg quality: <b>{cc.get('average_leg_score', 0)}/100</b>",
+            f"• Odds value: <b>{cc.get('value_score', 0)}/100</b>",
+            f"• Market diversity: <b>{cc.get('diversity_score', 0)}/100</b>",
+            f"• Coverage: <b>{cc.get('coverage_score', 0)}/100</b>",
+            f"• Risk penalty: <b>-{cc.get('risk_penalty', 0)}</b>",
+        ])
+    lines.append("")
+    lines.append("<b>Why it made Specials</b>")
+    for reason in candidate.get("reasons", [])[:5]:
+        lines.append(f"• {reason}")
+    lines.extend([
+        "",
+        "<i>Specials are alternative markets only. They do not duplicate SVR Safe/Value/Risky routes.</i>",
+        "",
+        "📚 The Black Book",
+        "Find The Edge.",
+    ])
+    return "\n".join(lines)
+
+
+def find_special_candidates_from_event_odds_with_combos(events, max_candidates=None):
+    singles, diagnostics, errors = find_special_candidates_from_event_odds(events, max_candidates=50)
+    combos = build_special_combos_from_candidates(singles, max_combos=30)
+    # Return both so diagnostics can show what BBIE is choosing from.
+    combined = (combos if SPECIALS_USE_COMBOS_FIRST else []) + singles
+    combined.sort(key=lambda r: (1 if r.get("kind") == "combo" else 0, int(r.get("score", 0) or 0), float(r.get("best_price", 0) or 0)), reverse=True)
+    max_candidates = max_candidates or 10
+    return combined[:max_candidates], singles, combos, diagnostics, errors
+
+
+def build_findspecials_message(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    events, event_errors = get_events_for_date_event_api(target_date, sport_keys)
+    candidates, singles, combos, diagnostics, errors = find_special_candidates_from_event_odds_with_combos(events, max_candidates=12)
+    above = [c for c in candidates if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE]
+    combos_above = [c for c in combos if int(c.get("score", 0)) >= SPECIALS_COMBO_MIN_SCORE]
+    discovered_specials = sorted({m for d in diagnostics for m in d.get("special_markets", [])})
+    discovered_svr = sorted({m for d in diagnostics for m in d.get("svr_markets", [])})
+    total_markets = sorted({m for d in diagnostics for m in d.get("markets", [])})
+    lines = [
+        "⭐ <b>THE BLACK BOOK SPECIALS DIAGNOSTIC</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Regions: <code>{EVENT_MARKET_REGIONS}</code>",
+        f"Events checked: <b>{len(events or [])}</b>",
+        f"Singles threshold: <b>{SPECIALS_MIN_SCORE}/100</b>",
+        f"Combo threshold: <b>{SPECIALS_COMBO_MIN_SCORE}/100</b>",
+        "",
+        "<b>Automatic flow</b>",
+        "1️⃣ Events loaded",
+        "2️⃣ Event markets discovered",
+        "3️⃣ Supported Special markets fetched",
+        "4️⃣ Singles scored",
+        "5️⃣ 2/3 leg Special combos built and scored",
+        "",
+        f"Markets discovered: <b>{len(total_markets)}</b>",
+        f"⚽ SVR-capable: {', '.join(discovered_svr[:12]) if discovered_svr else 'None'}",
+        f"⭐ Specials-capable: {', '.join(discovered_specials[:12]) if discovered_specials else 'None seen yet'}",
+        "",
+        f"Singles found: <b>{len(singles)}</b>",
+        f"Combos built: <b>{len(combos)}</b>",
+        f"Qualifying picks: <b>{len(above)}</b>",
+    ]
+    if diagnostics:
+        lines.append("")
+        lines.append("<b>Event coverage</b>")
+        for d in diagnostics[:6]:
+            event = d.get("event", {})
+            lines.append(
+                f"\n<b>{fixture_display(event.get('home_team'), event.get('away_team'))}</b>\n"
+                f"🕒 {kickoff_text(event.get('commence_time'))}\n"
+                f"Markets: <b>{len(d.get('markets', []))}</b> | Specials: <b>{len(d.get('special_markets', []))}</b>"
+            )
+    if combos:
+        lines.append("")
+        lines.append("<b>Best combo candidates</b>")
+        for i, c in enumerate(combos[:5], start=1):
+            status = "✅ qualifies" if int(c.get("score", 0)) >= SPECIALS_COMBO_MIN_SCORE else "below threshold"
+            lines.append(
+                f"\n<b>{i}. {c.get('selection')}</b>\n"
+                f"{fixture_display(c.get('home_team'), c.get('away_team'))}\n"
+                f"{c.get('type')} | {format_odds(c.get('best_price'))} | <b>{c.get('score')}/100</b> — {status}\n"
+                f"Markets: <code>{c.get('market_key')}</code>"
+            )
+    if singles:
+        lines.append("")
+        lines.append("<b>Best single candidates</b>")
+        for i, c in enumerate(singles[:5], start=1):
+            status = "✅ qualifies" if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE else "below threshold"
+            lines.append(
+                f"\n<b>{i}. {c.get('selection')}</b>\n"
+                f"{fixture_display(c.get('home_team'), c.get('away_team'))}\n"
+                f"{c.get('type')} | {format_odds(c.get('best_price'))} | <b>{c.get('score')}/100</b> — {status}\n"
+                f"Bookmakers: {c.get('bookmaker_count', 0)} | Market: <code>{c.get('market_key')}</code>"
+            )
+        lines.append("")
+        lines.append("Use <code>/specials today</code> or <code>/specials tomorrow</code> to post qualifying Specials to ⭐ Specials.")
+    elif not combos:
+        lines.append("")
+        lines.append("No Special candidates were found from the event-specific markets.")
+        lines.append("If Specials-capable is empty, the API has not exposed alternative markets for these fixtures/regions yet.")
+    all_errors = (event_errors or []) + (errors or [])
+    if all_errors:
+        lines.append("")
+        lines.append("<b>API notes</b>")
+        for err in all_errors[:12]:
+            lines.append(f"• {err}")
+    return "\n".join(lines)
+
+
+def send_specials_from_scan(events):
+    """v5.3.1 override: post best Special combos first, singles as fallback."""
+    if not SPECIALS_ENABLED:
+        return {"posted": 0, "candidates": 0, "errors": []}
+    candidates, singles, combos, _diagnostics, errors = find_special_candidates_from_event_odds_with_combos(events, max_candidates=max(10, SPECIALS_MAX_POSTS * 8))
+    qualifying_combos = [c for c in combos if int(c.get("score", 0)) >= SPECIALS_COMBO_MIN_SCORE]
+    qualifying_singles = [c for c in singles if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE]
+    posting_pool = qualifying_combos if SPECIALS_USE_COMBOS_FIRST and qualifying_combos else qualifying_singles
+    posted = 0
+    send_errors = []
+    for candidate in posting_pool[:max(1, SPECIALS_MAX_POSTS)]:
+        response = send_to_specials_topic(build_special_card(candidate))
+        if getattr(response, "status_code", 500) == 200:
+            posted += 1
+        else:
+            send_errors.append(getattr(response, "text", "special send failed"))
+    return {"posted": posted, "candidates": len(posting_pool), "combo_candidates": len(qualifying_combos), "single_candidates": len(qualifying_singles), "errors": (errors or []) + send_errors}
+
+
+def force_specials_post(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    events, event_errors = get_events_for_date_event_api(target_date, sport_keys)
+    result = send_specials_from_scan(events)
+    lines = [
+        "⭐ <b>SPECIALS POST</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Events checked: <b>{len(events or [])}</b>",
+        f"Qualifying combos: <b>{result.get('combo_candidates', 0)}</b>",
+        f"Qualifying singles: <b>{result.get('single_candidates', 0)}</b>",
+        f"Posted to ⭐ Specials: <b>{result.get('posted', 0)}</b>",
+        "",
+        "<i>Uses official Odds API event flow and posts combos first when they qualify.</i>",
+    ]
+    all_errors = (event_errors or []) + result.get("errors", [])
+    if all_errors:
+        lines.append("")
+        lines.append("<b>Notes</b>")
+        for err in all_errors[:10]:
+            lines.append(f"• {err}")
+    if result.get("posted", 0) == 0:
+        lines.append("")
+        lines.append("Nothing posted. Run <code>/findspecials</code> to see discovered markets, combo candidates and scores.")
+    return "\n".join(lines)
+
+
+def build_helpadmin_message():
+    return "\n".join([
+        "👑 <b>THE BLACK BOOK ADMIN</b>", "",
+        "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
+        "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
+        "<b>Specials</b>", "/findspecials today", "/findspecials tomorrow", "/specials today", "/specials tomorrow", "/forcespecials tomorrow", "/discovermarkets tomorrow", "",
+        "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/settle BB-YYYYMMDD-001 won", "/resultcheck", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
+    ])
+
+
+def build_help_message():
+    return "\n".join([
+        "📚 <b>THE BLACK BOOK HELP</b>",
+        "",
+        "<b>Members</b>",
+        "/record", "/results", "/openbets", "/history", "/monthly", "/stake 20 football today", "/challenge safe", "/myrecord", "/leaderboard",
+        "",
+        "<b>Specials</b>",
+        "Ask: any specials today?", "Ask: any goalscorers today?", "Ask: any cards or corners?",
+        "",
+        "<b>Football</b>",
+        "/scanfootball tomorrow", "/previewfootball tomorrow", "/dailyacca tomorrow", "/showallfootball tomorrow",
+        "",
+        "<i>Official picks post in Football SVR. Accas post in Football Accas. Specials post in ⭐ Specials when they qualify.</i>",
+    ])
 
 # Replace the original webhook with the v5.0 controller built on v4.1.0.
 app.view_functions["telegram_webhook"] = telegram_webhook_v41
