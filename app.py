@@ -24,8 +24,13 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v4.0.3"
+VERSION = "THE BLACK BOOK v4.1.0"
 LATEST_CHANGES = [
+    "v4.1.0 Ledger + Performance + Admin Controls + Chat Management foundation added.",
+    "Official SVR picks are now written to ledger.json for performance tracking and Bet Builder use.",
+    "Member-facing scan and acca commands now keep summaries in Members Chat and direct users to SVR/Accas.",
+    "Admin/test/debug commands are routed to the Testing Channel/General topic only.",
+    "Restricted topics are protected by automatic non-admin message deletion.",
     "v4.0.3 Production Scheduler: scheduled jobs now use time-window catch-up logic and are only marked sent after a successful run.",
     "12:00 Match Day Update can no longer be missed just because Render wakes at 12:01 or later.",
     "Scheduler errors and task results are stored in scheduler.json for easier debugging.",
@@ -47,6 +52,14 @@ FOOTBALL_TOPIC_ID = int(os.environ.get("FOOTBALL_TOPIC_ID", "13") or 13)
 FOOTBALL_SVR_TOPIC_ID = int(os.environ.get("FOOTBALL_SVR_TOPIC_ID", "235") or 235)
 FOOTBALL_ACCAS_TOPIC_ID = int(os.environ.get("FOOTBALL_ACCAS_TOPIC_ID", "238") or 238)
 FOOTBALL_RESULTS_TOPIC_ID = int(os.environ.get("FOOTBALL_RESULTS_TOPIC_ID", "241") or 241)
+
+# v4.1 topic aliases
+PERFORMANCE_TOPIC_ID = int(os.environ.get("PERFORMANCE_TOPIC_ID", str(FOOTBALL_RESULTS_TOPIC_ID)) or FOOTBALL_RESULTS_TOPIC_ID)
+BET_BUILDER_TOPIC_ID = int(os.environ.get("BET_BUILDER_TOPIC_ID", "629") or 629)
+TESTING_TOPIC_ID_RAW = os.environ.get("TESTING_TOPIC_ID", "").strip()
+TESTING_TOPIC_ID = int(TESTING_TOPIC_ID_RAW) if TESTING_TOPIC_ID_RAW.isdigit() else None
+CHAT_REDIRECT_COOLDOWN_SECONDS = int(os.environ.get("CHAT_REDIRECT_COOLDOWN_SECONDS", "600") or 600)
+LEDGER_FILE = os.environ.get("LEDGER_FILE", str(DATA_DIR / "ledger.json")) if "DATA_DIR" in globals() else os.environ.get("LEDGER_FILE", "/tmp/the_black_book/ledger.json")
 
 RACING_SVR_TOPIC_ID = int(os.environ.get("RACING_SVR_TOPIC_ID", "244") or 244)
 RACING_ACCAS_TOPIC_ID = int(os.environ.get("RACING_ACCAS_TOPIC_ID", "247") or 247)
@@ -3834,6 +3847,611 @@ def build_scheduler_status_message():
     else:
         lines.append("No scheduler log yet.")
     return "\n".join(lines)
+
+
+
+
+# =========================
+# v4.1 Ledger, routing, admin controls and chat management patch
+# =========================
+
+# Re-resolve ledger file after DATA_DIR has been created in the original config block.
+LEDGER_FILE = os.environ.get("LEDGER_FILE", str(DATA_DIR / "ledger.json"))
+CHAT_REDIRECT_STATE = {}
+
+
+def topic_routes():
+    return {
+        "members": MEMBERS_CHAT_TOPIC_ID,
+        "football_svr": FOOTBALL_SVR_TOPIC_ID,
+        "football_accas": FOOTBALL_ACCAS_TOPIC_ID,
+        "performance": PERFORMANCE_TOPIC_ID,
+        "bet_builder": BET_BUILDER_TOPIC_ID,
+        "testing": TESTING_TOPIC_ID,
+    }
+
+
+def route_topic(name):
+    return topic_routes().get(name)
+
+
+def send_to_route(route_name, text):
+    return send_telegram_message(FOOTBALL_CHAT_ID, text, thread_id=route_topic(route_name))
+
+
+def send_to_testing(text):
+    return send_to_route("testing", text)
+
+
+def send_to_performance_topic(text):
+    return send_to_route("performance", text)
+
+
+def send_to_bet_builder_topic(text):
+    return send_to_route("bet_builder", text)
+
+
+def delete_telegram_message(chat_id, message_id):
+    try:
+        return requests.post(api_url("deleteMessage"), json={"chat_id": chat_id, "message_id": message_id}, timeout=10)
+    except Exception:
+        return None
+
+
+def is_bot_user(from_user):
+    return bool((from_user or {}).get("is_bot"))
+
+
+def topic_key(thread_id):
+    if thread_id is None:
+        return "testing"
+    try:
+        return int(thread_id)
+    except Exception:
+        return thread_id
+
+
+def is_testing_topic(thread_id):
+    if thread_id is None:
+        return True
+    if TESTING_TOPIC_ID is None:
+        return False
+    try:
+        return int(thread_id) == int(TESTING_TOPIC_ID)
+    except Exception:
+        return False
+
+
+def allowed_member_topic_ids():
+    return {MEMBERS_CHAT_TOPIC_ID, PERFORMANCE_TOPIC_ID, BET_BUILDER_TOPIC_ID}
+
+
+def restricted_topic_ids():
+    return {FOOTBALL_SVR_TOPIC_ID, FOOTBALL_ACCAS_TOPIC_ID}
+
+
+def is_restricted_member_topic(thread_id):
+    if is_testing_topic(thread_id):
+        return True
+    try:
+        return int(thread_id) in restricted_topic_ids()
+    except Exception:
+        return False
+
+
+def handle_chat_management(chat_id, message, from_user):
+    thread_id = message.get("message_thread_id")
+    message_id = message.get("message_id")
+    user_id = (from_user or {}).get("id")
+    if is_bot_user(from_user) or is_admin_user(user_id):
+        return False
+    if not is_restricted_member_topic(thread_id):
+        return False
+    delete_telegram_message(chat_id, message_id)
+    now_ts = time.time()
+    key = f"{user_id}|{topic_key(thread_id)}"
+    last = CHAT_REDIRECT_STATE.get(key, 0)
+    if now_ts - last >= CHAT_REDIRECT_COOLDOWN_SECONDS:
+        CHAT_REDIRECT_STATE[key] = now_ts
+        send_to_members_chat("📚 <b>THE BLACK BOOK</b>\n\nPlease use Members Chat for questions. Official selections stay read-only so everyone can follow the bets clearly.")
+    return True
+
+
+def load_ledger_state():
+    data = read_json_file(LEDGER_FILE, {"picks": [], "sequence": {}})
+    if not isinstance(data, dict):
+        data = {"picks": [], "sequence": {}}
+    data.setdefault("picks", [])
+    data.setdefault("sequence", {})
+    return data
+
+
+def save_ledger_state(state):
+    write_json_file(LEDGER_FILE, state)
+
+
+def next_pick_id(state, pick_date):
+    key = str(pick_date).replace("-", "")
+    current = int(state.setdefault("sequence", {}).get(key, 0) or 0) + 1
+    state["sequence"][key] = current
+    return f"BB-{key}-{current:03d}"
+
+
+def decimal_odds_from_combo(combo):
+    try:
+        return round(float((combo or {}).get("odds", 0) or 0), 2)
+    except Exception:
+        return 0
+
+
+def extract_official_combo(setup):
+    pick = choose_bot_pick(setup or {})
+    if pick and pick.get("combo"):
+        category = str(pick.get("key") or "svr").upper()
+        return category, pick.get("combo"), pick.get("reason", "")
+    for category in ("safe", "value", "risky"):
+        combo = (setup or {}).get(category)
+        if combo:
+            return category.upper(), combo, "Official SVR selection."
+    return "SVR", None, ""
+
+
+def ledger_duplicate_exists(state, event, combo, source):
+    home = event.get("home_team")
+    away = event.get("away_team")
+    commence = event.get("commence_time")
+    selection = compact_legs((combo or {}).get("leg_names", []))
+    for pick in state.get("picks", []):
+        if pick.get("home_team") == home and pick.get("away_team") == away and pick.get("kickoff_time") == commence and pick.get("selection") == selection and pick.get("source") == source:
+            return True
+    return False
+
+
+def log_official_pick(event, setup, assessed_score=0, source="svr", posted_topic="football_svr", posted_message_id=None):
+    category, combo, reason = extract_official_combo(setup)
+    if not combo:
+        return None
+    state = load_ledger_state()
+    if ledger_duplicate_exists(state, event, combo, source):
+        return None
+    kickoff = parse_event_datetime(event.get("commence_time"))
+    pick_date = (kickoff.astimezone(ZoneInfo("Europe/London")).date().isoformat() if kickoff else london_today().isoformat())
+    odds_decimal = decimal_odds_from_combo(combo)
+    stake_points = 1.0 if category != "RISKY" else 0.5
+    record = {
+        "pick_id": next_pick_id(state, pick_date),
+        "date": pick_date,
+        "sport": "football",
+        "fixture": f"{event.get('home_team', 'Home')} vs {event.get('away_team', 'Away')}",
+        "home_team": event.get("home_team", "Home"),
+        "away_team": event.get("away_team", "Away"),
+        "kickoff_time": event.get("commence_time"),
+        "market": " + ".join((combo or {}).get("leg_names", [])),
+        "selection": compact_legs((combo or {}).get("leg_names", [])),
+        "category": category,
+        "odds_decimal": odds_decimal,
+        "odds_fractional": format_odds(odds_decimal),
+        "confidence_score": int((combo or {}).get("score", 0) or 0),
+        "fixture_score": int(assessed_score or 0),
+        "combo_score": int((combo or {}).get("score", 0) or 0),
+        "stake_points": stake_points,
+        "status": "pending",
+        "result": None,
+        "profit_points": 0,
+        "posted_at": now_utc().isoformat(),
+        "posted_topic": posted_topic,
+        "posted_message_id": posted_message_id,
+        "source": source,
+        "notes": reason,
+    }
+    state.setdefault("picks", []).append(record)
+    save_ledger_state(state)
+    return record
+
+
+def settled_picks():
+    return [p for p in load_ledger_state().get("picks", []) if p.get("status") in ("won", "lost", "void", "postponed")]
+
+
+def pending_picks_for_date(target_date=None):
+    target = (target_date or london_today()).isoformat()
+    return [p for p in load_ledger_state().get("picks", []) if p.get("date") == target and p.get("status") == "pending"]
+
+
+def build_record_message():
+    picks = load_ledger_state().get("picks", [])
+    settled = [p for p in picks if p.get("status") in ("won", "lost", "void")]
+    won = len([p for p in settled if p.get("status") == "won"])
+    lost = len([p for p in settled if p.get("status") == "lost"])
+    void = len([p for p in settled if p.get("status") == "void"])
+    pending = len([p for p in picks if p.get("status") == "pending"])
+    profit = sum(float(p.get("profit_points", 0) or 0) for p in settled)
+    staked = sum(float(p.get("stake_points", 1) or 1) for p in settled if p.get("status") != "void")
+    win_rate = (won / max(1, won + lost)) * 100
+    roi = (profit / staked * 100) if staked else 0
+    return "\n".join([
+        "📊 <b>THE BLACK BOOK PERFORMANCE</b>", "",
+        f"Official Picks: <b>{len(picks)}</b>",
+        f"Pending: <b>{pending}</b>",
+        f"Won/Lost/Void: <b>{won}/{lost}/{void}</b>",
+        f"Win Rate: <b>{win_rate:.1f}%</b>",
+        f"Official Profit: <b>{profit:+.2f} Points</b>",
+        f"ROI: <b>{roi:+.1f}%</b>", "",
+        "<i>Settlement is manual/coming next. This ledger currently proves every official logged pick.</i>",
+    ])
+
+
+def build_openbets_message():
+    picks = [p for p in load_ledger_state().get("picks", []) if p.get("status") == "pending"]
+    lines = ["📖 <b>THE BLACK BOOK OPEN BETS</b>", ""]
+    if not picks:
+        lines.append("No pending official picks logged.")
+    for p in picks[-20:]:
+        lines.append(f"<b>{p.get('pick_id')}</b> — {p.get('fixture')}\n🎯 {p.get('selection')} | {p.get('category')} | {p.get('odds_fractional')}\n🕒 {kickoff_text(p.get('kickoff_time'))}\n")
+    return "\n".join(lines)
+
+
+def build_history_message():
+    picks = load_ledger_state().get("picks", [])[-20:]
+    lines = ["📚 <b>THE BLACK BOOK HISTORY</b>", "", "Last 20 official logged picks:", ""]
+    if not picks:
+        lines.append("No official picks logged yet.")
+    for p in picks:
+        lines.append(f"<b>{p.get('pick_id')}</b> — {p.get('status', 'pending').upper()}\n{p.get('fixture')}\n🎯 {p.get('selection')} | {p.get('odds_fractional')} | {p.get('category')}\n")
+    return "\n".join(lines)
+
+
+def build_results_message(target_date=None):
+    target_date = target_date or london_today()
+    target = target_date.isoformat()
+    picks = [p for p in load_ledger_state().get("picks", []) if p.get("date") == target]
+    profit = sum(float(p.get("profit_points", 0) or 0) for p in picks)
+    lines = ["📈 <b>THE BLACK BOOK RESULTS</b>", "", f"Date: <b>{scan_date_label(target_date)}</b>", f"Official Picks: <b>{len(picks)}</b>", f"Profit: <b>{profit:+.2f} Points</b>", ""]
+    if not picks:
+        lines.append("No official picks logged for this date yet.")
+    for cat in ["SAFE", "VALUE", "RISKY", "ACCA"]:
+        cat_picks = [p for p in picks if p.get("category") == cat]
+        if cat_picks:
+            won = len([p for p in cat_picks if p.get("status") == "won"])
+            lost = len([p for p in cat_picks if p.get("status") == "lost"])
+            pending = len([p for p in cat_picks if p.get("status") == "pending"])
+            lines.append(f"{cat}: <b>{won}W / {lost}L / {pending}P</b>")
+    return "\n".join(lines)
+
+
+def build_monthly_message():
+    today = london_today()
+    prefix = today.strftime("%Y-%m")
+    picks = [p for p in load_ledger_state().get("picks", []) if str(p.get("date", "")).startswith(prefix)]
+    settled = [p for p in picks if p.get("status") in ("won", "lost", "void")]
+    won = len([p for p in settled if p.get("status") == "won"])
+    lost = len([p for p in settled if p.get("status") == "lost"])
+    profit = sum(float(p.get("profit_points", 0) or 0) for p in settled)
+    win_rate = (won / max(1, won + lost)) * 100
+    return "\n".join(["📆 <b>THE BLACK BOOK MONTHLY</b>", "", f"Month: <b>{today.strftime('%B %Y')}</b>", f"Picks: <b>{len(picks)}</b>", f"Win Rate: <b>{win_rate:.1f}%</b>", f"Profit: <b>{profit:+.2f} Points</b>"])
+
+
+def build_weekly_message():
+    today = london_today()
+    start = today - timedelta(days=today.weekday())
+    picks = []
+    for p in load_ledger_state().get("picks", []):
+        try:
+            d = datetime.fromisoformat(str(p.get("date"))).date()
+            if start <= d <= today:
+                picks.append(p)
+        except Exception:
+            pass
+    return "\n".join(["📅 <b>THE BLACK BOOK WEEKLY</b>", "", f"Week From: <b>{scan_date_label(start)}</b>", f"Picks: <b>{len(picks)}</b>", f"Pending: <b>{len([p for p in picks if p.get('status') == 'pending'])}</b>"])
+
+
+def build_ledger_status_message():
+    state = load_ledger_state()
+    picks = state.get("picks", [])
+    return "\n".join(["📒 <b>THE BLACK BOOK LEDGER</b>", "", f"File: <code>{LEDGER_FILE}</code>", f"Total picks: <b>{len(picks)}</b>", f"Pending: <b>{len([p for p in picks if p.get('status') == 'pending'])}</b>", f"Last pick: <b>{picks[-1].get('pick_id') if picks else 'None'}</b>"])
+
+
+def build_helpadmin_message():
+    return "\n".join([
+        "👑 <b>THE BLACK BOOK ADMIN</b>", "",
+        "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
+        "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
+        "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
+    ])
+
+
+def build_help_message():
+    return "\n".join([
+        "📚 <b>THE BLACK BOOK HELP</b>", "", "<b>Members</b>", "/record", "/results", "/openbets", "/history", "/monthly", "/stake 20 football today", "", "<b>Football</b>", "/scanfootball tomorrow", "/previewfootball tomorrow", "/dailyacca tomorrow", "/showallfootball tomorrow", "", "<i>Official picks post in Football SVR. Accas post in Football Accas.</i>",
+    ])
+
+
+def build_cache_status_message():
+    cache = load_cache_state()
+    football = cache.get("football", {}) if isinstance(cache, dict) else {}
+    return "\n".join(["🧊 <b>THE BLACK BOOK CACHE</b>", "", f"Football cache keys: <b>{len(football)}</b>", f"File: <code>{CACHE_FILE}</code>"])
+
+
+def build_member_scan_summary(result, target_date=None, league_key=None, destination="Football SVR"):
+    return "\n".join([
+        "📚 <b>THE BLACK BOOK</b>", "", "Scan Complete", "━━━━━━━━━━━━━━",
+        f"📅 Date: <b>{scan_date_label(target_date or london_today())}</b>",
+        f"🏆 League: <b>{league_display_name(league_key)}</b>",
+        f"⚽ Fixtures Checked: <b>{result.get('scanned_count', 0)}</b>",
+        f"🔥 Official Picks: <b>{len(result.get('setups', []))}</b>", "",
+        f"Official selections have been posted in ⚽ <b>{destination}</b>.",
+        "Please check the SVR channel.", "", "Find The Edge.",
+    ])
+
+
+def build_member_acca_summary(target_date=None, destination="Football Accas"):
+    return "\n".join(["📚 <b>THE BLACK BOOK</b>", "", "Daily Accas Updated", "━━━━━━━━━━━━━━", f"📅 Date: <b>{scan_date_label(target_date or london_today())}</b>", "", f"Accas have been posted in ⚽ <b>{destination}</b>.", "Please check the Accas channel.", "", "Find The Edge."])
+
+
+def parse_stake_command(args_text):
+    parts = str(args_text or "").strip().split()
+    if not parts:
+        return None, "football", london_today()
+    stake = safe_float(parts[0])
+    sport = "football"
+    date_text = "today"
+    if len(parts) >= 2:
+        sport = parts[1].lower()
+    if len(parts) >= 3:
+        date_text = " ".join(parts[2:])
+    target_date, _ = parse_scan_date(date_text)
+    return stake, sport, target_date
+
+
+def build_stake_message(args_text):
+    stake, sport, target_date = parse_stake_command(args_text)
+    if stake is None or stake <= 0:
+        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nUse: <code>/stake 20 football today</code>"
+    if sport != "football":
+        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nFootball is available first. Other sports can plug into the same ledger later."
+    picks = pending_picks_for_date(target_date)
+    if not picks:
+        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nNo official Black Book picks are logged for that date yet."
+    weights = {"SAFE": 1.0, "VALUE": 0.65, "RISKY": 0.35, "ACCA": 0.25}
+    ranked = sorted(picks, key=lambda p: (weights.get(p.get("category"), 0.5) * max(1, int(p.get("confidence_score", 50) or 50))), reverse=True)
+    max_picks = int(min(len(ranked), max(1, int(stake))))
+    used = ranked[:max_picks]
+    raw_weights = [weights.get(p.get("category"), 0.5) * max(1, int(p.get("confidence_score", 50) or 50)) for p in used]
+    total_w = sum(raw_weights) or 1
+    allocations = [max(1, round(stake * w / total_w)) for w in raw_weights]
+    diff = int(round(stake - sum(allocations)))
+    i = 0
+    while diff != 0 and allocations:
+        idx = i % len(allocations)
+        if diff > 0:
+            allocations[idx] += 1; diff -= 1
+        elif allocations[idx] > 1:
+            allocations[idx] -= 1; diff += 1
+        else:
+            diff += 1
+        i += 1
+        if i > 100:
+            break
+    lines = ["💰 <b>BLACK BOOK BET BUILDER</b>", "", f"Stake Size: <b>{money(stake)}</b>", f"Date: <b>{scan_date_label(target_date)}</b>", f"Official Picks Found: <b>{len(picks)}</b>", "", "<b>Recommended Spread</b>", ""]
+    for amount, p in zip(allocations, used):
+        lines.append(f"{money(amount)} — {p.get('selection')}\n<i>{p.get('fixture')} | {p.get('category')} | {p.get('odds_fractional')}</i>")
+    lines.extend(["", f"Total Stake: <b>{money(sum(allocations))}</b>", "", "<i>Higher stake goes to stronger confidence picks. Risky picks get smaller allocation. Built only from official logged Black Book selections.</i>"])
+    if len(used) >= 2:
+        acca_odds = 1.0
+        for p in used[:3]:
+            acca_odds *= float(p.get("odds_decimal", 1) or 1)
+        lines.extend(["", "<b>Optional Small Acca</b>", " + ".join([p.get("selection", "Pick") for p in used[:3]]), f"Total Odds: <b>{format_odds(acca_odds)}</b>"])
+    return "\n".join(lines)
+
+
+# Override run_football_scan so official SVR posts are logged to ledger.
+def run_football_scan(post_to_topic=True, target_date=None, sport_keys=None, league_key=None):
+    setups, errors, scanned_count = scan_football(target_date, sport_keys)
+    posts_sent = 0
+    send_errors = []
+    logged = 0
+    if post_to_topic:
+        for setup in setups:
+            response = send_to_football_topic(setup["message"])
+            if response.status_code == 200:
+                posts_sent += 1
+                message_id = None
+                try:
+                    message_id = (response.json().get("result") or {}).get("message_id")
+                except Exception:
+                    pass
+                rec = log_official_pick(setup.get("event", {}), setup.get("setup", {}), setup.get("assessment_score", setup.get("score", 0)), source="svr", posted_topic="football_svr", posted_message_id=message_id)
+                if rec:
+                    logged += 1
+            else:
+                send_errors.append(response.text)
+    summary = (
+        "📖 <b>THE BLACK BOOK SCAN</b>\n\n"
+        f"📅 Date: <b>{scan_date_label(target_date or london_today())}</b>\n"
+        f"🏆 League: <b>{league_display_name(league_key)}</b>\n"
+        f"⚽ Fixtures: <b>{scanned_count}</b>\n"
+        f"🔥 Setups: <b>{len(setups)}</b>\n"
+        f"📤 Posted: <b>{posts_sent}</b>\n"
+        f"📒 Logged: <b>{logged}</b>\n"
+        f"⚙️ Score: <b>{get_score_threshold()}</b>\n\n"
+    )
+    if not setups:
+        summary += "No qualifying setups found.\n"
+    if errors:
+        summary += "\n<b>API notes:</b>\n" + "\n".join([f"• {e}" for e in errors[:5]]) + "\n"
+    if send_errors:
+        summary += "\n<b>Telegram send errors:</b>\n" + "\n".join(send_errors[:3]) + "\n"
+    return {"setups": setups, "errors": errors, "scanned_count": scanned_count, "posts_sent": posts_sent, "logged": logged, "summary": summary}
+
+
+# Enhanced scheduler status with ledger count.
+def build_scheduler_status_message():
+    state = load_scheduler_state()
+    sent = state.get("sent", {}) if isinstance(state.get("sent", {}), dict) else {}
+    log = state.get("task_log", []) if isinstance(state.get("task_log", []), list) else []
+    uk_now, _ = uk_now_and_minutes()
+    ledger_count = len(load_ledger_state().get("picks", []))
+    today = uk_now.strftime("%Y-%m-%d")
+    lines = ["🕒 <b>THE BLACK BOOK SCHEDULER</b>", "", f"Version: <b>{VERSION}</b>", f"UK time: <b>{uk_now.strftime('%d %b %Y %H:%M')}</b>", f"Enabled: <b>{AUTO_SCHEDULER_ENABLED}</b>", f"Ledger count: <b>{ledger_count}</b>", "", "<b>Today’s sent keys</b>"]
+    todays = [k for k in sent.keys() if today in k]
+    if todays:
+        for key in sorted(todays)[-12:]:
+            lines.append(f"• <code>{key}</code>")
+    else:
+        lines.append("No scheduled tasks marked sent today yet.")
+    lines.append("")
+    lines.append("<b>Recent scheduler log</b>")
+    if log:
+        for item in log[-8:]:
+            lines.append(f"• {item.get('at', '')[:16]} — {item.get('task')} — {item.get('status')}")
+    else:
+        lines.append("No scheduler log yet.")
+    return "\n".join(lines)
+
+
+def send_admin_reply(text):
+    return send_to_testing(text)
+
+
+def telegram_webhook_v41():
+    try:
+        update = request.get_json(force=True) or {}
+        welcome_result = handle_new_members(update)
+        if welcome_result is not None:
+            return jsonify(welcome_result), 200
+        message = update.get("message") or update.get("edited_message")
+        if not message:
+            return jsonify({"ok": True, "ignored": "no_message"}), 200
+        text = str(message.get("text", "")).strip()
+        chat = message.get("chat", {})
+        chat_id = chat.get("id")
+        thread_id = message.get("message_thread_id")
+        from_user = message.get("from", {}) or {}
+        from_user_id = from_user.get("id")
+        if not chat_id:
+            return jsonify({"ok": True, "ignored": "no_chat_id"}), 200
+        if handle_chat_management(chat_id, message, from_user):
+            return jsonify({"ok": True, "moderated": True}), 200
+        if not text.startswith("/"):
+            return jsonify({"ok": True, "ignored": "not_a_command"}), 200
+        lower_text = text.lower()
+        command = text.split()[0]
+        args_text = text[len(command):].strip()
+        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures", "/testmorning", "/testpreview", "/testaccas", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
+        if lower_text.startswith(admin_prefixes) and not is_admin_user(from_user_id):
+            return jsonify({"ok": True, "ignored": "admin_only"}), 200
+        tg_response = None
+        if lower_text.startswith("/helpadmin"):
+            tg_response = send_admin_reply(build_helpadmin_message())
+        elif lower_text.startswith("/start") or lower_text.startswith("/help"):
+            tg_response = send_telegram_message(chat_id, build_help_message(), thread_id=thread_id)
+        elif lower_text.startswith("/versionupdate"):
+            result = send_version_update_once(force=False)
+            tg_response = send_admin_reply(f"📢 Version update {'sent to Members Chat' if result.get('sent') else 'already sent'}.")
+        elif lower_text.startswith("/version"):
+            tg_response = send_telegram_message(chat_id, "📚 <b>THE BLACK BOOK</b>\n\n" + f"Version: <b>{VERSION}</b>\n\n" + "✅ <b>Latest Changes</b>\n" + latest_changes_text(), thread_id=thread_id)
+        elif lower_text.startswith("/record") or lower_text.startswith("/stats"):
+            tg_response = send_to_performance_topic(build_record_message())
+        elif lower_text.startswith("/openbets"):
+            tg_response = send_to_performance_topic(build_openbets_message())
+        elif lower_text.startswith("/history"):
+            tg_response = send_to_performance_topic(build_history_message())
+        elif lower_text.startswith("/results"):
+            tg_response = send_to_performance_topic(build_results_message())
+        elif lower_text.startswith("/monthly"):
+            tg_response = send_to_performance_topic(build_monthly_message())
+        elif lower_text.startswith("/weekly"):
+            tg_response = send_to_performance_topic(build_weekly_message())
+        elif lower_text.startswith("/stake"):
+            tg_response = send_to_bet_builder_topic(build_stake_message(args_text))
+        elif lower_text.startswith("/testwelcome") or lower_text.startswith("/welcome"):
+            tg_response = send_admin_reply(build_member_welcome_message("test member"))
+        elif lower_text.startswith("/testmorning") or lower_text.startswith("/morning"):
+            tg_response = send_admin_reply(build_morning_message())
+        elif lower_text.startswith("/testpreview") or lower_text.startswith("/forcepreview") or lower_text.startswith("/tomorrowpreview"):
+            result = run_tomorrow_preview_stable(); tg_response = send_admin_reply(f"🌙 Tomorrow preview sent. Saved fixtures: {result.get('saved', 0)}")
+        elif lower_text.startswith("/testmatchday") or lower_text.startswith("/matchdayupdate"):
+            result = run_matchday_update_stable(); tg_response = send_admin_reply(f"🕛 Match day update sent. Saved fixtures: {result.get('saved', 0)}")
+        elif lower_text.startswith("/testaccas") or lower_text.startswith("/forceaccas"):
+            target_date, _, sport_keys, league_key = parse_scan_args(args_text or "tomorrow")
+            reply = build_daily_acca_message(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            send_to_football_accas_topic(reply)
+            tg_response = send_admin_reply("🎟 Test accas posted to Football Accas.")
+        elif lower_text.startswith("/testfinalcall") or lower_text.startswith("/testbetsclosed") or lower_text.startswith("/alerts"):
+            result = run_stored_fixture_alerts(); tg_response = send_admin_reply(f"🚨 Alerts checked. Final Call: {result.get('final_call_sent', 0)} | Bets Closed: {result.get('bets_closed_sent', 0)} | Checked: {result.get('checked', 0)}")
+        elif lower_text.startswith("/schedulerstatus") or lower_text.startswith("/storage"):
+            tg_response = send_admin_reply(build_scheduler_status_message())
+        elif lower_text.startswith("/ledgerstatus"):
+            tg_response = send_admin_reply(build_ledger_status_message())
+        elif lower_text.startswith("/cache"):
+            tg_response = send_admin_reply(build_cache_status_message())
+        elif lower_text.startswith("/settings"):
+            tg_response = send_admin_reply(build_settings_message())
+        elif lower_text.startswith("/score"):
+            tg_response = send_admin_reply(build_score_message(args_text))
+        elif lower_text.startswith("/chatid"):
+            tg_response = send_admin_reply(build_chatid_message(chat_id, thread_id))
+        elif lower_text.startswith("/routes"):
+            routes = topic_routes()
+            tg_response = send_admin_reply("🧭 <b>THE BLACK BOOK ROUTES</b>\n\n" + "\n".join([f"{k}: <b>{v}</b>" for k, v in routes.items()]))
+        elif lower_text.startswith("/clearcache"):
+            save_cache_state({"football": {}}); tg_response = send_admin_reply("🧊 Cache cleared.")
+        elif lower_text.startswith("/clearscheduler"):
+            save_scheduler_state({}); tg_response = send_admin_reply("🕒 Scheduler state cleared.")
+        elif lower_text.startswith("/clearledger"):
+            save_ledger_state({"picks": [], "sequence": {}}); tg_response = send_admin_reply("📒 Ledger cleared.")
+        elif lower_text.startswith("/rebuildledger"):
+            tg_response = send_admin_reply("📒 Rebuild ledger is reserved for settlement/backfill v4.1.2. Current ledger is safe.")
+        elif lower_text.startswith("/dailyaccatomorrow") or lower_text.startswith("/accatomorrow"):
+            target_date, _, sport_keys, league_key = parse_scan_args("tomorrow")
+            reply = build_daily_acca_message(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            send_to_football_accas_topic(reply)
+            tg_response = send_to_members_chat(build_member_acca_summary(target_date))
+        elif lower_text.startswith("/dailyacca") or lower_text.startswith("/acca"):
+            target_date, _, sport_keys, league_key = parse_scan_args(args_text)
+            reply = build_daily_acca_message(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            send_to_football_accas_topic(reply)
+            tg_response = send_to_members_chat(build_member_acca_summary(target_date))
+        elif lower_text.startswith("/previewtomorrow"):
+            target_date, _, sport_keys, league_key = parse_scan_args("tomorrow")
+            tg_response = send_telegram_message(chat_id, build_previewfootball_message(limit=8, target_date=target_date, sport_keys=sport_keys, league_key=league_key), thread_id=thread_id)
+        elif lower_text.startswith("/previewfootball") or lower_text.startswith("/preview"):
+            target_date, _, sport_keys, league_key = parse_scan_args(args_text)
+            tg_response = send_telegram_message(chat_id, build_previewfootball_message(limit=8, target_date=target_date, sport_keys=sport_keys, league_key=league_key), thread_id=thread_id)
+        elif lower_text.startswith("/showallfootball") or lower_text.startswith("/showfootball"):
+            target_date, _, sport_keys, league_key = parse_scan_args(args_text)
+            tg_response = send_telegram_message(chat_id, build_showallfootball_message(limit=10, target_date=target_date, sport_keys=sport_keys, league_key=league_key), thread_id=thread_id)
+        elif lower_text.startswith("/scantomorrow"):
+            target_date, _, sport_keys, league_key = parse_scan_args("tomorrow")
+            result = run_football_scan(post_to_topic=True, target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            tg_response = send_to_members_chat(build_member_scan_summary(result, target_date, league_key))
+        elif lower_text.startswith("/scanfootball") or lower_text.startswith("/scan"):
+            target_date, _, sport_keys, league_key = parse_scan_args(args_text)
+            result = run_football_scan(post_to_topic=True, target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            tg_response = send_to_members_chat(build_member_scan_summary(result, target_date, league_key))
+        elif lower_text.startswith("/marketsfootball") or lower_text.startswith("/footballmarkets"):
+            tg_response = send_telegram_message(chat_id, build_marketsfootball_message(), thread_id=thread_id)
+        elif lower_text.startswith("/leagues"):
+            tg_response = send_telegram_message(chat_id, build_leagues_message(), thread_id=thread_id)
+        elif lower_text.startswith("/sports"):
+            tg_response = send_telegram_message(chat_id, build_sports_message(), thread_id=thread_id)
+        elif lower_text.startswith("/top"):
+            tg_response = send_telegram_message(chat_id, build_top_message(), thread_id=thread_id)
+        elif lower_text.startswith("/risky"):
+            tg_response = send_telegram_message(chat_id, build_risky_message(), thread_id=thread_id)
+        else:
+            return jsonify({"ok": True, "ignored": "unknown_command"}), 200
+        return jsonify({"ok": tg_response.status_code == 200, "telegram_status": tg_response.status_code}), 200
+    except Exception as e:
+        try:
+            send_to_testing("⚠️ <b>The Black Book</b>\n\nCommand error: " + str(e)[:300])
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+# Replace the original v4.0.3 webhook with the v4.1 controller.
+app.view_functions["telegram_webhook"] = telegram_webhook_v41
 
 
 # Start scheduler when imported by Render/Gunicorn as well as when run directly.
