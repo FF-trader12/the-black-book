@@ -26,6 +26,7 @@ ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
 VERSION = "THE BLACK BOOK v5.0.1"
 LATEST_CHANGES = [
+    "v5.0.8 Community Verdict polls now only show routes that were actually printed on the SVR card; hidden duplicate Risky/Value routes are no longer offered.",
     "v5.0.7 Community Verdict polls now only show categories that actually exist for that fixture and highlight the Bot Pick.",
     "v5.0.6 Challenge polls are now fixture-specific, one poll is posted per SVR card, and restricted-topic moderation answers assistant questions then deletes the member message.",
     "v5.0.1 AI Assistant Fix: bot mention detection now supports @the_blackbookbot, @theblackbookbot and custom aliases.",
@@ -4561,8 +4562,53 @@ def fixture_name_for_scored_setup(scored):
     return f"{event.get('home_team', 'Home')} vs {event.get('away_team', 'Away')}"
 
 
+def combos_equivalent_for_poll(a, b):
+    """Return True when two setup combos represent the same visible selection.
+
+    The SVR card intentionally does not print Risky if it is the same as Value.
+    The Community Verdict must mirror the card, so duplicate hidden routes should
+    not appear as separate voting options.
+    """
+    if not a or not b:
+        return False
+    try:
+        a_names = [str(x) for x in (a.get("leg_names") or [])]
+        b_names = [str(x) for x in (b.get("leg_names") or [])]
+        return sorted(a_names) == sorted(b_names) and round(float(a.get("odds", 0) or 0), 2) == round(float(b.get("odds", 0) or 0), 2)
+    except Exception:
+        return False
+
+
+def combo_is_visible_on_svr_card(scored, category):
+    """Only allow poll choices that are actually visible on the SVR card.
+
+    build_football_setup_message() prints:
+    - SAFE if safe exists
+    - VALUE if value exists
+    - RISKY only if risky exists AND risky != value
+
+    This function keeps the Community Verdict options in sync with that exact
+    presentation, so members cannot vote for a route that was not officially
+    shown on the card.
+    """
+    setup = (scored or {}).get("setup", {}) or {}
+    key = str(category or "").lower()
+    combo = setup.get(key)
+    if not combo:
+        return False
+
+    if key == "risky":
+        value = setup.get("value")
+        if combos_equivalent_for_poll(combo, value):
+            return False
+
+    return True
+
+
 def selection_for_category_from_scored(scored, category):
-    setup = (scored or {}).get("setup", {})
+    if not combo_is_visible_on_svr_card(scored, category):
+        return None
+    setup = (scored or {}).get("setup", {}) or {}
     combo = setup.get(str(category or "").lower())
     if not combo:
         return None
