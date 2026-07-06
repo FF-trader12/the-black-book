@@ -24,9 +24,12 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v4.1.0"
+VERSION = "THE BLACK BOOK v5.0"
 LATEST_CHANGES = [
-    "v4.1.0 Ledger + Performance + Admin Controls + Chat Management foundation added.",
+    "v5.0 AI Assistant: natural language intent engine, topic-aware replies and conversational Bet Builder added.",
+    "Members can tag @theblackbookbot with normal questions like what is up today, best bet, why this pick, how are we doing or split £20.",
+    "Assistant replies are personalised with @username/first name and stay grounded in ledger/cache/performance data only.",
+    "v4.1.0 Ledger + Performance + Admin Controls + Chat Management foundation retained.",
     "Official SVR picks are now written to ledger.json for performance tracking and Bet Builder use.",
     "Member-facing scan and acca commands now keep summaries in Members Chat and direct users to SVR/Accas.",
     "Admin/test/debug commands are routed to the Testing Channel/General topic only.",
@@ -59,6 +62,10 @@ BET_BUILDER_TOPIC_ID = int(os.environ.get("BET_BUILDER_TOPIC_ID", "629") or 629)
 TESTING_TOPIC_ID_RAW = os.environ.get("TESTING_TOPIC_ID", "").strip()
 TESTING_TOPIC_ID = int(TESTING_TOPIC_ID_RAW) if TESTING_TOPIC_ID_RAW.isdigit() else None
 CHAT_REDIRECT_COOLDOWN_SECONDS = int(os.environ.get("CHAT_REDIRECT_COOLDOWN_SECONDS", "600") or 600)
+BOT_USERNAME = os.environ.get("BOT_USERNAME", "theblackbookbot").strip().lstrip("@").lower()
+AI_ASSISTANT_ENABLED = os.environ.get("AI_ASSISTANT_ENABLED", "true").lower() in ("1", "true", "yes", "on")
+AI_DEBUG_MODE = os.environ.get("AI_DEBUG_MODE", "false").lower() in ("1", "true", "yes", "on")
+ASSISTANT_CONTEXT_FILE = os.environ.get("ASSISTANT_CONTEXT_FILE", "/tmp/the_black_book/assistant_context.json")
 LEDGER_FILE = os.environ.get("LEDGER_FILE", str(DATA_DIR / "ledger.json")) if "DATA_DIR" in globals() else os.environ.get("LEDGER_FILE", "/tmp/the_black_book/ledger.json")
 
 RACING_SVR_TOPIC_ID = int(os.environ.get("RACING_SVR_TOPIC_ID", "244") or 244)
@@ -3945,6 +3952,10 @@ def handle_chat_management(chat_id, message, from_user):
     user_id = (from_user or {}).get("id")
     if is_bot_user(from_user) or is_admin_user(user_id):
         return False
+    # v5.0: allow direct assistant questions in restricted topics so members can ask about that topic.
+    # Non-assistant chatter is still deleted.
+    if assistant_should_respond(message.get("text", ""), message):
+        return False
     if not is_restricted_member_topic(thread_id):
         return False
     delete_telegram_message(chat_id, message_id)
@@ -4203,7 +4214,7 @@ def parse_stake_command(args_text):
     return stake, sport, target_date
 
 
-def build_stake_message(args_text):
+def build_stake_message(args_text, user_label=None):
     stake, sport, target_date = parse_stake_command(args_text)
     if stake is None or stake <= 0:
         return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nUse: <code>/stake 20 football today</code>"
@@ -4232,7 +4243,10 @@ def build_stake_message(args_text):
         i += 1
         if i > 100:
             break
-    lines = ["💰 <b>BLACK BOOK BET BUILDER</b>", "", f"Stake Size: <b>{money(stake)}</b>", f"Date: <b>{scan_date_label(target_date)}</b>", f"Official Picks Found: <b>{len(picks)}</b>", "", "<b>Recommended Spread</b>", ""]
+    lines = []
+    if user_label:
+        lines.extend([str(user_label), ""])
+    lines.extend(["💰 <b>BLACK BOOK BET BUILDER</b>", "", f"Stake Size: <b>{money(stake)}</b>", f"Date: <b>{scan_date_label(target_date)}</b>", f"Official Picks Found: <b>{len(picks)}</b>", "", "<b>Recommended Spread</b>", ""])
     for amount, p in zip(allocations, used):
         lines.append(f"{money(amount)} — {p.get('selection')}\n<i>{p.get('fixture')} | {p.get('category')} | {p.get('odds_fractional')}</i>")
     lines.extend(["", f"Total Stake: <b>{money(sum(allocations))}</b>", "", "<i>Higher stake goes to stronger confidence picks. Risky picks get smaller allocation. Built only from official logged Black Book selections.</i>"])
@@ -4309,6 +4323,335 @@ def build_scheduler_status_message():
     return "\n".join(lines)
 
 
+# =========================
+# v5.0 AI Assistant
+# =========================
+
+ASSISTANT_CONTEXT = {}
+
+
+def assistant_user_label(from_user):
+    from_user = from_user or {}
+    username = str(from_user.get("username") or "").strip()
+    if username:
+        return "@" + username
+    first = str(from_user.get("first_name") or "").strip()
+    if first:
+        return first
+    return "Member"
+
+
+def normalise_ai_text(text):
+    import re
+    t = str(text or "").lower()
+    if BOT_USERNAME:
+        t = t.replace("@" + BOT_USERNAME.lower(), " ")
+    t = t.replace("£", " £ ")
+    t = re.sub(r"[^a-z0-9£\.\s]", " ", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    return t
+
+
+def assistant_should_respond(text, message):
+    if not AI_ASSISTANT_ENABLED:
+        return False
+    raw = str(text or "")
+    if raw.startswith("/"):
+        return False
+    low = raw.lower()
+    if BOT_USERNAME and ("@" + BOT_USERNAME.lower()) in low:
+        return True
+    if message.get("reply_to_message"):
+        replied = message.get("reply_to_message") or {}
+        user = replied.get("from") or {}
+        if user.get("is_bot"):
+            return True
+    # In Bet Builder, allow natural stake requests without a mention.
+    thread_id = message.get("message_thread_id")
+    try:
+        if thread_id is not None and int(thread_id) == int(BET_BUILDER_TOPIC_ID):
+            t = normalise_ai_text(raw)
+            if any(w in t.split() for w in ["stake", "split", "bankroll"]) or "£" in t:
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def assistant_topic_name(thread_id):
+    if is_testing_topic(thread_id):
+        return "testing"
+    try:
+        tid = int(thread_id)
+    except Exception:
+        return "members"
+    if tid == MEMBERS_CHAT_TOPIC_ID:
+        return "members"
+    if tid == FOOTBALL_SVR_TOPIC_ID:
+        return "football_svr"
+    if tid == FOOTBALL_ACCAS_TOPIC_ID:
+        return "football_accas"
+    if tid == PERFORMANCE_TOPIC_ID:
+        return "performance"
+    if tid == BET_BUILDER_TOPIC_ID:
+        return "bet_builder"
+    return "members"
+
+
+def assistant_extract_money(text):
+    import re
+    t = str(text or "")
+    patterns = [r"£\s*(\d+(?:\.\d+)?)", r"\b(\d+(?:\.\d+)?)\s*(?:pound|pounds|quid)\b", r"\b(?:stake|split|bankroll)\s*(\d+(?:\.\d+)?)\b"]
+    for pat in patterns:
+        m = re.search(pat, t, flags=re.I)
+        if m:
+            try:
+                return float(m.group(1))
+            except Exception:
+                pass
+    return None
+
+
+def assistant_detect_date(text):
+    t = normalise_ai_text(text)
+    if "tomorrow" in t or "tmr" in t or "tmrw" in t:
+        return london_tomorrow()
+    return london_today()
+
+
+def phrase_score(text, phrases):
+    score = 0
+    for phrase, weight in phrases:
+        if phrase in text:
+            score += weight
+    return score
+
+
+ASSISTANT_INTENTS = {
+    "responsible_gambling": [("paycheck", 20), ("wage", 12), ("rent money", 20), ("all in", 12), ("everything i have", 20), ("borrow", 10), ("loan", 10)],
+    "bet_builder": [("stake", 12), ("split", 12), ("bankroll", 10), ("what if i had", 10), ("if i had", 8), ("staking", 8), ("allocate", 8), ("£", 8)],
+    "today_summary": [("what s up", 12), ("whats up", 12), ("anything today", 12), ("bets today", 12), ("what do you fancy", 12), ("what s on", 10), ("whats on", 10), ("worth backing", 10), ("worth betting", 10), ("today", 4), ("tonight", 5), ("morning", 5), ("any football", 7), ("got anything", 10), ("what we saying", 9), ("any picks", 10), ("anything decent", 10), ("anything on", 10)],
+    "best_bet": [("best bet", 16), ("top pick", 16), ("strongest", 12), ("safest", 12), ("banker", 12), ("cert", 10), ("lock", 10), ("one bet", 12), ("favourite", 10), ("favorite", 10), ("number one", 10), ("most confident", 14), ("highest confidence", 14)],
+    "value_pick": [("value", 14), ("best value", 18), ("decent odds", 10), ("worth the odds", 10), ("price", 5)],
+    "risky_pick": [("risky", 14), ("longshot", 14), ("long shot", 14), ("outsider", 12), ("underdog", 12), ("spicy", 10), ("hail mary", 12), ("big odds", 12), ("high return", 10)],
+    "performance": [("record", 12), ("roi", 12), ("win rate", 12), ("streak", 10), ("how are we doing", 14), ("results", 10), ("monthly", 8), ("weekly", 8), ("performance", 10), ("profit", 8)],
+    "open_bets": [("open bets", 16), ("pending", 12), ("still running", 10), ("what s open", 10), ("whats open", 10), ("live bets", 10)],
+    "acca": [("acca", 14), ("accas", 14), ("accumulator", 12), ("safe acca", 16), ("value acca", 16), ("risky acca", 16), ("does the acca", 12)],
+    "why_explain": [("why", 12), ("explain", 12), ("reason", 10), ("because", 6), ("breakdown", 12), ("confidence", 10), ("score", 8), ("how likely", 12), ("chance", 8), ("what about", 8), ("why not", 14), ("not posted", 12), ("didn t post", 12), ("didnt post", 12), ("close to qualifying", 14)],
+    "greeting": [("morning", 8), ("hello", 8), ("hi ", 6), ("evening", 8), ("thanks", 6), ("cheers", 6), ("nice", 4)],
+}
+
+
+def assistant_detect_intent(text, topic_name=None):
+    t = normalise_ai_text(text)
+    money_value = assistant_extract_money(text)
+    scores = {}
+    for intent, phrases in ASSISTANT_INTENTS.items():
+        scores[intent] = phrase_score(t, phrases)
+    if money_value is not None:
+        scores["bet_builder"] = scores.get("bet_builder", 0) + 18
+    if topic_name == "performance":
+        scores["performance"] = scores.get("performance", 0) + 6
+    if topic_name == "bet_builder":
+        scores["bet_builder"] = scores.get("bet_builder", 0) + 8
+    if topic_name == "football_accas":
+        scores["acca"] = scores.get("acca", 0) + 8
+    if topic_name == "football_svr" and scores.get("why_explain", 0) == 0:
+        if any(x in t for x in ["this", "that", "pick", "selection"]):
+            scores["why_explain"] = scores.get("why_explain", 0) + 6
+    best = max(scores.items(), key=lambda kv: kv[1]) if scores else ("unknown", 0)
+    if best[1] <= 0:
+        return "unknown", 0, scores
+    return best[0], best[1], scores
+
+
+def assistant_context_key(chat_id, user_id):
+    return f"{chat_id}|{user_id}"
+
+
+def assistant_set_context(chat_id, user_id, data):
+    if not chat_id or not user_id:
+        return
+    ASSISTANT_CONTEXT[assistant_context_key(chat_id, user_id)] = {"updated_at": time.time(), **(data or {})}
+
+
+def assistant_get_context(chat_id, user_id):
+    ctx = ASSISTANT_CONTEXT.get(assistant_context_key(chat_id, user_id), {})
+    if not ctx:
+        return {}
+    if time.time() - float(ctx.get("updated_at", 0) or 0) > 3600:
+        return {}
+    return ctx
+
+
+def ledger_picks_for_date(target_date=None, include_all=True):
+    target = (target_date or london_today()).isoformat()
+    picks = [p for p in load_ledger_state().get("picks", []) if p.get("date") == target]
+    if include_all:
+        return picks
+    return [p for p in picks if p.get("status") == "pending"]
+
+
+def pick_strength(p):
+    cat_weight = {"SAFE": 28, "VALUE": 22, "RISKY": 10, "ACCA": 8}.get(str(p.get("category", "")).upper(), 12)
+    return cat_weight + int(p.get("fixture_score", 0) or 0) + int(p.get("confidence_score", 0) or 0)
+
+
+def best_ledger_pick(target_date=None, category=None):
+    picks = ledger_picks_for_date(target_date, include_all=False)
+    if category:
+        picks = [p for p in picks if str(p.get("category", "")).upper() == category.upper()]
+    if not picks:
+        return None
+    return max(picks, key=pick_strength)
+
+
+def format_pick_short(p):
+    if not p:
+        return "No official pick logged."
+    return f"{p.get('selection')}\n<i>{p.get('fixture')} | {p.get('category')} | {p.get('odds_fractional')} | {p.get('fixture_score', 0)}/100</i>"
+
+
+def assistant_prefix(from_user):
+    return f"{assistant_user_label(from_user)}\n\n📚 <b>THE BLACK BOOK</b>\n"
+
+
+def build_assistant_today_summary(from_user, target_date=None):
+    target_date = target_date or london_today()
+    picks = ledger_picks_for_date(target_date, include_all=False)
+    best = best_ledger_pick(target_date)
+    lines = [assistant_prefix(from_user), f"📅 <b>{scan_date_label(target_date)}</b>", ""]
+    if not picks:
+        lines.extend(["Quiet day so far.", "", "No official Black Book picks are logged for this date yet.", "I'd rather wait than force a bet."])
+        return "\n".join(lines)
+    lines.append(f"We've got <b>{len(picks)}</b> official selection{'s' if len(picks) != 1 else ''} logged.")
+    lines.append("")
+    if best:
+        lines.extend(["⭐ <b>Best Bet</b>", format_pick_short(best), ""])
+    lines.extend(["Full cards are in ⚽ <b>Football SVR</b>."])
+    if any(str(p.get("category")) == "ACCA" for p in picks):
+        lines.append("Accas are in ⚽ <b>Football Accas</b>.")
+    return "\n".join(lines)
+
+
+def build_assistant_best_bet(from_user, target_date=None, category=None):
+    target_date = target_date or london_today()
+    p = best_ledger_pick(target_date, category=category)
+    lines = [assistant_prefix(from_user), f"📅 <b>{scan_date_label(target_date)}</b>", ""]
+    if not p:
+        label = f"{category} " if category else ""
+        lines.append(f"No {label}official pick is logged for that date yet.")
+        lines.append("Check Football SVR once the scan has posted.")
+        return "\n".join(lines)
+    title = "⭐ <b>Best Bet</b>"
+    if category == "SAFE":
+        title = "🟢 <b>Safest Pick</b>"
+    elif category == "VALUE":
+        title = "🟡 <b>Best Value Pick</b>"
+    elif category == "RISKY":
+        title = "🔴 <b>Risky Pick</b>"
+    lines.extend([title, format_pick_short(p), "", "This is based only on official Black Book selections already logged."])
+    return "\n".join(lines)
+
+
+def build_assistant_performance(from_user, mode="record"):
+    base = build_openbets_message() if mode == "open" else build_record_message()
+    return f"{assistant_user_label(from_user)}\n\n" + base
+
+
+def build_assistant_pick_explain(from_user, topic_name, target_date=None):
+    target_date = target_date or london_today()
+    category = None
+    if topic_name == "football_accas":
+        category = "ACCA"
+    p = best_ledger_pick(target_date, category=category) or best_ledger_pick(target_date)
+    lines = [assistant_prefix(from_user), "🧠 <b>Quick Explanation</b>", ""]
+    if not p:
+        lines.extend(["I can't explain a specific pick yet because no official pick is logged for that date.", "Once a selection is posted, I can explain the score, category, odds and confidence."])
+        return "\n".join(lines)
+    lines.extend([f"<b>{p.get('fixture')}</b>", f"🎯 {p.get('selection')}", f"Category: <b>{p.get('category')}</b>", f"Odds: <b>{p.get('odds_fractional')}</b>", f"Fixture Score: <b>{p.get('fixture_score', 0)}/100</b>", f"Combo Confidence: <b>{p.get('confidence_score', 0)}/100</b>", ""])
+    notes = str(p.get("notes") or "").strip()
+    if notes:
+        lines.append(f"Reason: <i>{notes}</i>")
+    else:
+        lines.append("Reason: this was the strongest logged profile from the official scan.")
+    lines.extend(["", "Full breakdown is in the relevant Black Book topic."])
+    return "\n".join(lines)
+
+
+def build_assistant_acca(from_user, target_date=None):
+    target_date = target_date or london_today()
+    picks = [p for p in ledger_picks_for_date(target_date, include_all=False) if str(p.get("category", "")).upper() == "ACCA"]
+    lines = [assistant_prefix(from_user), "🎟️ <b>Acca Check</b>", ""]
+    if not picks:
+        lines.extend(["No official acca is logged for that date yet.", "Check Football Accas once the daily accas are posted."])
+    else:
+        lines.append(f"There are <b>{len(picks)}</b> acca selections logged.")
+        for p in picks[-3:]:
+            lines.append("")
+            lines.append(format_pick_short(p))
+        lines.extend(["", "Accas are higher risk, so keep stakes smaller than singles."])
+    return "\n".join(lines)
+
+
+def build_assistant_responsible(from_user):
+    return "\n".join([assistant_prefix(from_user), "I wouldn't recommend staking money you can't comfortably afford to lose.", "", "If you're using today's selections, keep it sensible and use Bet Builder for a smaller balanced split."])
+
+
+def build_assistant_stake_from_text(from_user, text):
+    amount = assistant_extract_money(text)
+    target_date = assistant_detect_date(text)
+    if amount is None or amount <= 0:
+        return f"{assistant_user_label(from_user)}\n\n💰 <b>BLACK BOOK BET BUILDER</b>\n\nTell me the stake size, for example: <code>split £20 today</code>"
+    return build_stake_message(f"{amount:g} football {target_date.strftime('%d.%m.%y')}", user_label=assistant_user_label(from_user))
+
+
+def build_assistant_reply(text, message, from_user):
+    thread_id = message.get("message_thread_id")
+    topic_name = assistant_topic_name(thread_id)
+    target_date = assistant_detect_date(text)
+    intent, confidence, scores = assistant_detect_intent(text, topic_name)
+    chat_id = (message.get("chat") or {}).get("id")
+    user_id = (from_user or {}).get("id")
+    ctx = assistant_get_context(chat_id, user_id)
+    if intent == "unknown" and str(text or "").strip().lower() in ("why", "why?", "how", "how?", "explain", "explain?"):
+        intent = ctx.get("last_intent") or "why_explain"
+    debug = f"\n\n<i>AI Debug: {intent} ({confidence}) | topic={topic_name}</i>" if AI_DEBUG_MODE and is_admin_user(user_id) else ""
+    if intent == "responsible_gambling":
+        reply = build_assistant_responsible(from_user)
+    elif intent == "bet_builder":
+        reply = build_assistant_stake_from_text(from_user, text)
+    elif intent == "best_bet":
+        reply = build_assistant_best_bet(from_user, target_date)
+    elif intent == "value_pick":
+        reply = build_assistant_best_bet(from_user, target_date, "VALUE")
+    elif intent == "risky_pick":
+        reply = build_assistant_best_bet(from_user, target_date, "RISKY")
+    elif intent == "performance":
+        reply = build_assistant_performance(from_user, "record")
+    elif intent == "open_bets":
+        reply = build_assistant_performance(from_user, "open")
+    elif intent == "acca" or topic_name == "football_accas":
+        reply = build_assistant_acca(from_user, target_date)
+    elif intent == "why_explain" or topic_name == "football_svr":
+        reply = build_assistant_pick_explain(from_user, topic_name, target_date)
+    elif intent == "greeting":
+        reply = build_assistant_today_summary(from_user, target_date)
+    else:
+        reply = build_assistant_today_summary(from_user, target_date)
+    assistant_set_context(chat_id, user_id, {"last_intent": intent, "topic": topic_name, "target_date": target_date.isoformat()})
+    return reply + debug
+
+
+def handle_ai_assistant_message(chat_id, message, from_user):
+    text = str(message.get("text", "") or "").strip()
+    if not assistant_should_respond(text, message):
+        return None
+    reply = build_assistant_reply(text, message, from_user)
+    thread_id = message.get("message_thread_id")
+    return send_telegram_message(chat_id, reply, thread_id=thread_id)
+
+
 def send_admin_reply(text):
     return send_to_testing(text)
 
@@ -4333,6 +4676,9 @@ def telegram_webhook_v41():
         if handle_chat_management(chat_id, message, from_user):
             return jsonify({"ok": True, "moderated": True}), 200
         if not text.startswith("/"):
+            ai_response = handle_ai_assistant_message(chat_id, message, from_user)
+            if ai_response is not None:
+                return jsonify({"ok": ai_response.status_code == 200, "assistant": True, "telegram_status": ai_response.status_code}), 200
             return jsonify({"ok": True, "ignored": "not_a_command"}), 200
         lower_text = text.lower()
         command = text.split()[0]
@@ -4363,7 +4709,7 @@ def telegram_webhook_v41():
         elif lower_text.startswith("/weekly"):
             tg_response = send_to_performance_topic(build_weekly_message())
         elif lower_text.startswith("/stake"):
-            tg_response = send_to_bet_builder_topic(build_stake_message(args_text))
+            tg_response = send_to_bet_builder_topic(build_stake_message(args_text, user_label=assistant_user_label(from_user)))
         elif lower_text.startswith("/testwelcome") or lower_text.startswith("/welcome"):
             tg_response = send_admin_reply(build_member_welcome_message("test member"))
         elif lower_text.startswith("/testmorning") or lower_text.startswith("/morning"):
@@ -4450,7 +4796,7 @@ def telegram_webhook_v41():
         return jsonify({"ok": False, "error": str(e)}), 500
 
 
-# Replace the original v4.0.3 webhook with the v4.1 controller.
+# Replace the original webhook with the v5.0 controller built on v4.1.0.
 app.view_functions["telegram_webhook"] = telegram_webhook_v41
 
 
