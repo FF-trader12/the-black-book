@@ -26,6 +26,7 @@ ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
 VERSION = "THE BLACK BOOK v5.0.1"
 LATEST_CHANGES = [
+    "v5.0.6 Challenge polls are now fixture-specific, one poll is posted per SVR card, and restricted-topic moderation answers assistant questions then deletes the member message.",
     "v5.0.1 AI Assistant Fix: bot mention detection now supports @the_blackbookbot, @theblackbookbot and custom aliases.",
     "v5.0 AI Assistant: natural language intent engine, topic-aware replies and conversational Bet Builder added.",
     "Members can tag @theblackbookbot with normal questions like what is up today, best bet, why this pick, how are we doing or split £20.",
@@ -3954,17 +3955,36 @@ def is_restricted_member_topic(thread_id):
 
 
 def handle_chat_management(chat_id, message, from_user):
+    """Keep restricted topics clean.
+
+    Non-admin member messages in SVR/Accas/Testing are deleted.
+    If the message is a valid assistant question, the bot answers it first and then
+    deletes the member message, so members can ask about that topic without the
+    official channels becoming messy.
+    """
     thread_id = message.get("message_thread_id")
     message_id = message.get("message_id")
     user_id = (from_user or {}).get("id")
     if is_bot_user(from_user) or is_admin_user(user_id):
         return False
-    # v5.0: allow direct assistant questions in restricted topics so members can ask about that topic.
-    # Non-assistant chatter is still deleted.
-    if assistant_should_respond(message.get("text", ""), message):
-        return False
     if not is_restricted_member_topic(thread_id):
         return False
+
+    text = str(message.get("text", "") or "")
+
+    # Allow the assistant to respond in-context, but do not leave the member
+    # message sitting inside the read-only SVR/Accas/Testing topics.
+    if assistant_should_respond(text, message):
+        try:
+            handle_ai_assistant_message(chat_id, message, from_user)
+        except Exception as exc:
+            try:
+                send_to_testing("⚠️ <b>Assistant moderation reply failed</b>\n\n" + str(exc)[:300])
+            except Exception:
+                pass
+        delete_telegram_message(chat_id, message_id)
+        return True
+
     delete_telegram_message(chat_id, message_id)
     now_ts = time.time()
     key = f"{user_id}|{topic_key(thread_id)}"
@@ -3973,7 +3993,6 @@ def handle_chat_management(chat_id, message, from_user):
         CHAT_REDIRECT_STATE[key] = now_ts
         send_to_members_chat("📚 <b>THE BLACK BOOK</b>\n\nPlease use Members Chat for questions. Official selections stay read-only so everyone can follow the bets clearly.")
     return True
-
 
 def load_ledger_state():
     data = read_json_file(LEDGER_FILE, {"picks": [], "sequence": {}})
@@ -4040,6 +4059,8 @@ def log_official_pick(event, setup, assessed_score=0, source="svr", posted_topic
         "pick_id": next_pick_id(state, pick_date),
         "date": pick_date,
         "sport": "football",
+        "event_id": str(event.get("id") or f"{event.get('home_team')}|{event.get('away_team')}|{event.get('commence_time')}"),
+        "fixture_key": str(event.get("id") or f"{event.get('home_team')}|{event.get('away_team')}|{event.get('commence_time')}"),
         "fixture": f"{event.get('home_team', 'Home')} vs {event.get('away_team', 'Away')}",
         "home_team": event.get("home_team", "Home"),
         "away_team": event.get("away_team", "Away"),
@@ -4228,7 +4249,7 @@ def challenge_choice_requested(text):
     return None
 
 
-def upsert_challenge_choice(from_user, category, target_date=None):
+def upsert_challenge_choice(from_user, category, target_date=None, fixture_key=None, fixture=None, selection=None, poll_id=None):
     target_date = target_date or london_today()
     user_id, label = user_identity(from_user)
     if not user_id:
@@ -4236,13 +4257,20 @@ def upsert_challenge_choice(from_user, category, target_date=None):
     state = load_challenge_state()
     choices = state.setdefault("choices", [])
     target = target_date.isoformat()
+    fixture_key = str(fixture_key or "daily")
     existing = None
     for c in choices:
-        if str(c.get("user_id")) == str(user_id) and c.get("date") == target:
+        # v5.0.6: if the choice is from a fixture-specific poll, store one
+        # member choice per fixture. Legacy/manual choices still use daily.
+        if str(c.get("user_id")) == str(user_id) and c.get("date") == target and str(c.get("fixture_key", "daily")) == fixture_key:
             existing = c
             break
     record = {
         "date": target,
+        "fixture_key": fixture_key,
+        "fixture": fixture or "",
+        "selection": selection or "",
+        "poll_id": str(poll_id or ""),
         "user_id": str(user_id),
         "username": str((from_user or {}).get("username") or ""),
         "label": label,
@@ -4256,16 +4284,18 @@ def upsert_challenge_choice(from_user, category, target_date=None):
     save_challenge_state(state)
     return record
 
-
-def category_picks_for_date(target_date, category):
+def category_picks_for_date(target_date, category, fixture_key=None):
     target = (target_date or london_today()).isoformat()
-    return [p for p in load_ledger_state().get("picks", []) if p.get("date") == target and str(p.get("category", "")).upper() == str(category).upper()]
+    picks = [p for p in load_ledger_state().get("picks", []) if p.get("date") == target and str(p.get("category", "")).upper() == str(category).upper()]
+    if fixture_key and str(fixture_key) != "daily":
+        picks = [p for p in picks if str(p.get("event_id") or p.get("fixture_key") or p.get("fixture") or "") == str(fixture_key) or str(p.get("fixture") or "") == str(fixture_key)]
+    return picks
 
 
-def category_result_for_date(target_date, category):
+def category_result_for_date(target_date, category, fixture_key=None):
     if category == "NO BET":
         return {"status": "void", "profit": 0.0, "picks": [], "summary": "No bet selected"}
-    picks = category_picks_for_date(target_date, category)
+    picks = category_picks_for_date(target_date, category, fixture_key=fixture_key)
     if not picks:
         return {"status": "pending", "profit": 0.0, "picks": [], "summary": "No category picks logged"}
     if any(p.get("status") == "pending" for p in picks):
@@ -4281,7 +4311,6 @@ def category_result_for_date(target_date, category):
     else:
         status = "void"
     return {"status": status, "profit": profit, "picks": picks, "summary": f"{len(settled)} settled pick(s)"}
-
 
 def emoji_for_category(category):
     return {"SAFE": "🟢", "VALUE": "🟡", "RISKY": "🔴", "NO BET": "⚪"}.get(str(category).upper(), "📌")
@@ -4447,16 +4476,29 @@ def build_challenge_menu_message(target_date=None):
 CHALLENGE_POLL_OPTIONS = ["🟢 SAFE", "🟡 VALUE", "🔴 RISKY", "⚪ NO BET"]
 
 
-def send_telegram_poll(chat_id, question, options, thread_id=None, is_anonymous=False):
+def clean_poll_text(text, max_len=95):
+    text = str(text or "").replace("<b>", "").replace("</b>", "").replace("<i>", "").replace("</i>", "")
+    text = " ".join(text.split())
+    if len(text) <= max_len:
+        return text
+    return text[:max_len - 1].rstrip() + "…"
+
+
+def send_telegram_poll(chat_id, question, options, thread_id=None, is_anonymous=False, reply_to_message_id=None):
     payload = {
         "chat_id": chat_id,
-        "question": question,
-        "options": options,
+        "question": clean_poll_text(question, 290),
+        "options": [clean_poll_text(o, 95) for o in options],
         "is_anonymous": is_anonymous,
         "allows_multiple_answers": False,
     }
     if thread_id is not None:
         payload["message_thread_id"] = thread_id
+    if reply_to_message_id:
+        # Older Bot API parameter still widely supported; keeps the challenge
+        # visually attached to the SVR card it belongs to.
+        payload["reply_to_message_id"] = reply_to_message_id
+        payload["allow_sending_without_reply"] = True
     return requests.post(api_url("sendPoll"), json=payload, timeout=20)
 
 
@@ -4465,7 +4507,7 @@ def challenge_category_from_poll_option(option_id):
     return mapping.get(int(option_id)) if option_id is not None else None
 
 
-def remember_challenge_poll(poll_id, target_date=None, source="svr_scan"):
+def remember_challenge_poll(poll_id, target_date=None, source="svr_scan", fixture_key=None, fixture=None, options=None):
     if not poll_id:
         return
     target_date = target_date or london_today()
@@ -4474,12 +4516,73 @@ def remember_challenge_poll(poll_id, target_date=None, source="svr_scan"):
     polls[str(poll_id)] = {
         "date": target_date.isoformat(),
         "source": source,
+        "fixture_key": str(fixture_key or "daily"),
+        "fixture": fixture or "",
+        "options": options or CHALLENGE_POLL_OPTIONS,
         "created_at": now_utc().isoformat(),
     }
     save_challenge_state(state)
 
 
+def fixture_key_for_scored_setup(scored):
+    event = (scored or {}).get("event", {})
+    return str(event.get("id") or f"{event.get('home_team')}|{event.get('away_team')}|{event.get('commence_time')}")
+
+
+def fixture_name_for_scored_setup(scored):
+    event = (scored or {}).get("event", {})
+    return f"{event.get('home_team', 'Home')} vs {event.get('away_team', 'Away')}"
+
+
+def selection_for_category_from_scored(scored, category):
+    setup = (scored or {}).get("setup", {})
+    combo = setup.get(str(category or "").lower())
+    if not combo:
+        return "Not posted"
+    return compact_legs(combo.get("leg_names", [])) or "Available"
+
+
+def send_fixture_challenge_poll(scored, target_date=None, route_name="football_svr", reply_to_message_id=None):
+    target_date = target_date or london_today()
+    fixture = fixture_name_for_scored_setup(scored)
+    kickoff = kickoff_text(((scored or {}).get("event") or {}).get("commence_time"))
+    safe_sel = selection_for_category_from_scored(scored, "safe")
+    value_sel = selection_for_category_from_scored(scored, "value")
+    risky_sel = selection_for_category_from_scored(scored, "risky")
+    options = [
+        f"🟢 SAFE — {safe_sel}",
+        f"🟡 VALUE — {value_sel}",
+        f"🔴 RISKY — {risky_sel}",
+        "⚪ NO BET",
+    ]
+    question = f"📚 Challenge — {fixture}\n🕒 {kickoff}\nWhich route are YOU backing?"
+    response = send_telegram_poll(
+        FOOTBALL_CHAT_ID,
+        question,
+        options,
+        thread_id=route_topic(route_name),
+        is_anonymous=False,
+        reply_to_message_id=reply_to_message_id,
+    )
+    try:
+        if response.status_code == 200:
+            poll_id = ((response.json().get("result") or {}).get("poll") or {}).get("id")
+            remember_challenge_poll(
+                poll_id,
+                target_date,
+                source=route_name,
+                fixture_key=fixture_key_for_scored_setup(scored),
+                fixture=fixture,
+                options=options,
+            )
+    except Exception:
+        pass
+    return response
+
+
 def send_daily_challenge_poll(target_date=None, route_name="football_svr"):
+    # Kept for manual /challenge compatibility. Official SVR scans now use
+    # send_fixture_challenge_poll() once per posted setup.
     target_date = target_date or london_today()
     question = f"📚 Daily Challenge — {scan_date_label(target_date)}\nWhich route are YOU backing?"
     response = send_telegram_poll(
@@ -4497,7 +4600,6 @@ def send_daily_challenge_poll(target_date=None, route_name="football_svr"):
         pass
     return response
 
-
 def handle_challenge_poll_answer(update):
     answer = update.get("poll_answer") or {}
     if not answer:
@@ -4510,16 +4612,29 @@ def handle_challenge_poll_answer(update):
     poll_meta = state.get("polls", {}).get(poll_id)
     if not poll_meta:
         return {"ok": True, "ignored": "unknown_poll"}
-    category = challenge_category_from_poll_option(option_ids[0])
+    option_id = option_ids[0]
+    category = challenge_category_from_poll_option(option_id)
     if not category:
         return {"ok": True, "ignored": "unknown_option"}
     try:
         target_date = datetime.fromisoformat(str(poll_meta.get("date"))).date()
     except Exception:
         target_date = london_today()
-    upsert_challenge_choice(answer.get("user") or {}, category, target_date)
-    return {"ok": True, "challenge_vote_saved": True, "category": category}
-
+    option_text = ""
+    try:
+        option_text = (poll_meta.get("options") or [])[int(option_id)]
+    except Exception:
+        option_text = category
+    upsert_challenge_choice(
+        answer.get("user") or {},
+        category,
+        target_date,
+        fixture_key=poll_meta.get("fixture_key"),
+        fixture=poll_meta.get("fixture"),
+        selection=option_text,
+        poll_id=poll_id,
+    )
+    return {"ok": True, "challenge_vote_saved": True, "category": category, "fixture": poll_meta.get("fixture", "")}
 
 def settle_pick_by_id(pick_id, status, result_text=""):
     status = str(status or "").lower().strip()
@@ -4833,12 +4948,11 @@ def run_football_scan(post_to_topic=True, target_date=None, sport_keys=None, lea
                 rec = log_official_pick(setup.get("event", {}), setup.get("setup", {}), setup.get("assessment_score", setup.get("score", 0)), source="svr", posted_topic="football_svr", posted_message_id=message_id)
                 if rec:
                     logged += 1
+                poll_response = send_fixture_challenge_poll(setup, target_date or london_today(), route_name="football_svr", reply_to_message_id=message_id)
+                if getattr(poll_response, "status_code", 500) != 200:
+                    send_errors.append(getattr(poll_response, "text", "poll send failed"))
             else:
                 send_errors.append(response.text)
-        if setups:
-            poll_response = send_daily_challenge_poll(target_date or london_today(), route_name="football_svr")
-            if getattr(poll_response, "status_code", 500) != 200:
-                send_errors.append(getattr(poll_response, "text", "poll send failed"))
     summary = (
         "📖 <b>THE BLACK BOOK SCAN</b>\n\n"
         f"📅 Date: <b>{scan_date_label(target_date or london_today())}</b>\n"
@@ -4847,7 +4961,7 @@ def run_football_scan(post_to_topic=True, target_date=None, sport_keys=None, lea
         f"🔥 Setups: <b>{len(setups)}</b>\n"
         f"📤 Posted: <b>{posts_sent}</b>\n"
         f"📒 Logged: <b>{logged}</b>\n"
-        f"🗳️ Challenge Poll: <b>{'posted' if (post_to_topic and setups) else 'not posted'}</b>\n"
+        f"🗳️ Challenge Polls: <b>{posts_sent if (post_to_topic and setups) else 0}</b>\n"
         f"⚙️ Score: <b>{get_score_threshold()}</b>\n\n"
     )
     if not setups:
