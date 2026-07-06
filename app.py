@@ -9225,6 +9225,212 @@ except Exception:
     pass
 
 
+# ============================================================
+# v5.3.2g Consistency Fix
+# Requirement:
+# - Member chat assistant summaries, Match Day Update, SVR polls and Acca
+#   replies must describe the same official Bot Pick/category/odds.
+# - Best Bet must not be selected by raw odds if the Match Day Update has
+#   already chosen a different Bot Pick.
+# - Cached SVR route summaries should mark the official Bot Pick so all
+#   conversational answers line up with the posted card.
+# ============================================================
+
+try:
+    VERSION = "THE BLACK BOOK v5.3.2g"
+    LATEST_CHANGES.insert(0, "v5.3.2g Consistency: assistant Best Bet, match-day updates, SVR polls and acca recognition now use the same Bot Pick/category logic.")
+except Exception:
+    pass
+
+
+def _bb532g_combo_signature(combo):
+    if not combo:
+        return None
+    names = tuple(str(x) for x in (combo.get("leg_names") or []))
+    odds = round(float(combo.get("odds", 0) or 0), 4)
+    return (names, odds)
+
+
+def _bb532g_bot_pick_for_scored(scored):
+    setup = (scored or {}).get("setup") or {}
+    try:
+        return choose_bot_pick(setup)
+    except Exception:
+        return None
+
+
+def _bb532g_combo_to_pick_like(scored, combo, label=None, is_bot_pick=False):
+    event = (scored or {}).get("event", {})
+    setup = (scored or {}).get("setup", {})
+    category = str(label or "VALUE").upper()
+    fixture = f"{event.get('home_team', 'Home')} vs {event.get('away_team', 'Away')}"
+    odds = float((combo or {}).get("odds", 0) or 0)
+    return {
+        "selection": compact_legs((combo or {}).get("leg_names", [])) if combo else "Selection",
+        "fixture": fixture,
+        "category": category,
+        "odds_decimal": odds,
+        "odds_fractional": format_odds(odds) if odds else "N/A",
+        "fixture_score": int((scored or {}).get("assessment_score", (scored or {}).get("score", 0)) or 0),
+        "confidence_score": int((combo or {}).get("score", setup.get("best_combo_score", 0)) or 0),
+        "kickoff": kickoff_text(event.get("commence_time")),
+        "home_team": event.get("home_team"),
+        "away_team": event.get("away_team"),
+        "is_bot_pick": bool(is_bot_pick),
+        "notes": "Cached SVR setup from today's Black Book analysis.",
+    }
+
+
+def pick_strength(p):
+    """Unified assistant ranking.
+
+    Bot Pick always wins first so assistant summaries match Match Day Update.
+    Category priority then keeps SAFE/VALUE ahead of RISKY when the same fixture
+    has multiple routes with similar scores.
+    """
+    cat = str((p or {}).get("category", "")).upper()
+    cat_weight = {"SAFE": 40, "VALUE": 34, "RISKY": 18, "ACCA": 12}.get(cat, 10)
+    bot_bonus = 10000 if (p or {}).get("is_bot_pick") else 0
+    return bot_bonus + cat_weight + int((p or {}).get("fixture_score", 0) or 0) + int((p or {}).get("confidence_score", 0) or 0)
+
+
+def cached_svr_picks_for_date(target_date=None, sport_keys=None):
+    """Read cached SVR setups only. Never calls The Odds API.
+
+    This version tags the official Bot Pick used by Match Day Update so member
+    chat and polls match the main posted analysis.
+    """
+    target_date = target_date or london_today()
+    try:
+        setups, errors, scanned_count, source = scan_football_cache_only(target_date, sport_keys or FOOTBALL_SPORT_KEYS)
+    except Exception:
+        return [], ["cached SVR read failed"], 0, "error"
+
+    picks = []
+    for scored in setups or []:
+        setup = scored.get("setup", {}) or {}
+        bot = _bb532g_bot_pick_for_scored(scored)
+        bot_sig = _bb532g_combo_signature((bot or {}).get("combo"))
+        bot_key = str((bot or {}).get("key", "")).upper()
+        for label, combo in (("SAFE", setup.get("safe")), ("VALUE", setup.get("value")), ("RISKY", setup.get("risky"))):
+            if not combo:
+                continue
+            is_bot = bool(bot_sig and _bb532g_combo_signature(combo) == bot_sig)
+            final_label = bot_key if is_bot and bot_key in {"SAFE", "VALUE", "RISKY"} else label
+            picks.append(_bb532g_combo_to_pick_like(scored, combo, label=final_label, is_bot_pick=is_bot))
+
+    # Deduplicate identical fixture/selection pairs. If the same selection appears
+    # as both VALUE and RISKY, keep the official Bot Pick version first.
+    unique = {}
+    for p in picks:
+        key = (p.get("fixture"), p.get("selection"))
+        if key not in unique or pick_strength(p) > pick_strength(unique[key]):
+            unique[key] = p
+    picks = list(unique.values())
+    picks.sort(key=pick_strength, reverse=True)
+    return picks, errors, scanned_count, source
+
+
+def best_cached_or_ledger_pick(target_date=None, category=None):
+    target_date = target_date or london_today()
+    cached, _, _, _ = cached_svr_picks_for_date(target_date)
+    if category:
+        cached = [p for p in cached if str(p.get("category", "")).upper() == str(category).upper()]
+    if cached:
+        return max(cached, key=pick_strength)
+    return best_ledger_pick(target_date, category=category)
+
+
+def all_cached_or_ledger_picks(target_date=None):
+    target_date = target_date or london_today()
+    cached, _, _, _ = cached_svr_picks_for_date(target_date)
+    if cached:
+        return cached, "cache"
+    return ledger_picks_for_date(target_date, include_all=False), "ledger"
+
+
+def format_pick_premium(p, label="Best Bet"):
+    if not p:
+        return "No official pick logged."
+    emoji = "⭐"
+    category = str(p.get("category", "")).upper()
+    if category == "SAFE":
+        emoji = "🟢"
+    elif category == "VALUE":
+        emoji = "🟡"
+    elif category == "RISKY":
+        emoji = "🔴"
+    elif category == "ACCA":
+        emoji = "🎟️"
+    bot_note = " ⭐" if p.get("is_bot_pick") else ""
+    return "\n".join([
+        f"{emoji} <b>{label}</b>{bot_note}",
+        f"<b>{p.get('selection')}</b>",
+        f"<i>{p.get('fixture')}</i>",
+        f"{category} | {p.get('odds_fractional')} | {p.get('fixture_score', 0)}/100",
+    ])
+
+
+def build_assistant_today_summary(from_user, target_date=None):
+    target_date = target_date or london_today()
+    picks, source = all_cached_or_ledger_picks(target_date)
+    specials = cached_specials_summary_for_assistant(target_date)
+    best = max(picks, key=pick_strength, default=None)
+    lines = [assistant_prefix(from_user), f"📅 <b>{scan_date_label(target_date)}</b>", ""]
+
+    if picks:
+        lines.extend([
+            f"✅ We've got <b>{len(picks)}</b> Black Book SVR route{'s' if len(picks) != 1 else ''} available.",
+            f"Source: <b>{'live cache' if source == 'cache' else 'ledger'}</b>",
+            "",
+        ])
+        lines.extend([format_pick_premium(best, "Best Bet"), ""])
+        counts = {}
+        for p in picks:
+            cat = str(p.get("category", "OTHER")).upper()
+            counts[cat] = counts.get(cat, 0) + 1
+        bits = []
+        for cat, emoji in (("SAFE", "🟢"), ("VALUE", "🟡"), ("RISKY", "🔴"), ("ACCA", "🎟️")):
+            if counts.get(cat):
+                bits.append(f"{emoji} {cat.title()}: {counts[cat]}")
+        if bits:
+            lines.extend([" | ".join(bits), ""])
+        if specials and specials.get("ready"):
+            lines.extend([format_special_for_assistant(specials.get("best"), "Top Special"), ""])
+        lines.extend([
+            "📍 Full SVR cards are in ⚽ <b>Football SVR</b>.",
+            "Ask me <i>why</i>, <i>best bet</i>, <i>safest</i>, or <i>split £20</i> and I'll break it down.",
+            "",
+            "<i>Find The Edge.</i>",
+        ])
+        return "\n".join(lines)
+
+    if specials and specials.get("ready"):
+        lines.extend([
+            "No SVR pick is cached yet, but there is a Specials card ready.",
+            "",
+            format_special_for_assistant(specials.get("best"), "Best Special"),
+            "",
+            "📍 Full card is in ⭐ <b>Specials</b>.",
+            "",
+            "<i>Find The Edge.</i>",
+        ])
+        return "\n".join(lines)
+
+    lines.extend([
+        "🧊 <b>Quiet day so far.</b>",
+        "",
+        "I can't see any cached SVR picks or cached Specials for this date yet.",
+        "No fresh API scan was triggered from this chat reply.",
+        "",
+        "📍 Check ⚽ <b>Football SVR</b> after the scheduled scan, or an admin can use <code>/forcefootball today</code>.",
+        "",
+        "<i>Find The Edge.</i>",
+    ])
+    return "\n".join(lines)
+
+
+
 if __name__ == "__main__":
     start_internal_scheduler()
     port = int(os.environ.get("PORT", "10000"))
