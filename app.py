@@ -24,7 +24,7 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v5.2.0"
+VERSION = "THE BLACK BOOK v5.3.2"
 LATEST_CHANGES = [
     "v5.3.1 Specials Combo Engine added: /findspecials now builds 2-leg and 3-leg alternative-market combinations with clear scoring reasons, and /specials posts qualifying Specials to the Specials topic.",
     "v5.3.0 Odds API integration now follows the official v4 event flow: events -> event markets -> event odds for Specials diagnostics and posting.",
@@ -5059,7 +5059,7 @@ def build_result_checking_message():
 def build_helpadmin_message():
     return "\n".join([
         "👑 <b>THE BLACK BOOK ADMIN</b>", "",
-        "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
+        "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/apiusage", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
         "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
         "<b>Specials Diagnostics</b>", "/marketsfootball tomorrow", "/discovermarkets tomorrow", "/findspecials tomorrow", "/forcespecials tomorrow", "",
         "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/settle BB-YYYYMMDD-001 won", "/resultcheck", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
@@ -6339,7 +6339,7 @@ def telegram_webhook_v41():
         lower_text = text.lower()
         command = text.split()[0]
         args_text = text[len(command):].strip()
-        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/forcespecials", "/specials", "/reloadfixtures", "/settle", "/resultcheck", "/marketsfootball", "/discovermarkets", "/findspecials", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
+        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/apiusage", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/forcespecials", "/specials", "/reloadfixtures", "/settle", "/resultcheck", "/marketsfootball", "/discovermarkets", "/findspecials", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
         if lower_text.startswith(admin_prefixes) and not is_admin_user(from_user_id):
             return jsonify({"ok": True, "ignored": "admin_only"}), 200
         tg_response = None
@@ -6409,6 +6409,8 @@ def telegram_webhook_v41():
             tg_response = send_admin_reply(build_test_bets_closed_card())
         elif lower_text.startswith("/alerts") or lower_text.startswith("/alertstatus"):
             result = run_stored_fixture_alerts(); tg_response = send_admin_reply(f"🚨 Alerts checked. Final Call: {result.get('final_call_sent', 0)} | Bets Closed: {result.get('bets_closed_sent', 0)} | Checked: {result.get('checked', 0)}")
+        elif lower_text.startswith("/apiusage"):
+            tg_response = send_admin_reply(build_apiusage_message())
         elif lower_text.startswith("/schedulerstatus") or lower_text.startswith("/storage"):
             tg_response = send_admin_reply(build_scheduler_status_message())
         elif lower_text.startswith("/ledgerstatus"):
@@ -7346,7 +7348,7 @@ def force_specials_post(args_text=""):
 def build_helpadmin_message():
     return "\n".join([
         "👑 <b>THE BLACK BOOK ADMIN</b>", "",
-        "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
+        "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/apiusage", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
         "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
         "<b>Specials</b>", "/findspecials today", "/findspecials tomorrow", "/specials today", "/specials tomorrow", "/forcespecials tomorrow", "/discovermarkets tomorrow", "",
         "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/settle BB-YYYYMMDD-001 won", "/resultcheck", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
@@ -7381,6 +7383,767 @@ except Exception as exc:
         log_scheduler_event("scheduler_start", "error", error=exc)
     except Exception:
         pass
+
+# ============================================================
+# v5.3.2 Cache Optimisation Override
+# Goal: stop normal member/admin scans from burning repeated Odds API credits.
+# All football/specials flows should use cached fixtures, markets and odds unless
+# an explicit admin force refresh is used.
+# ============================================================
+
+VERSION = "THE BLACK BOOK v5.3.2"
+
+try:
+    LATEST_CHANGES.insert(0, "v5.3.2 Cache Optimisation: central API tracker, fixture cache, event cache, event odds cache, specials cache and /apiusage diagnostics added to reduce scan credit waste.")
+except Exception:
+    pass
+
+CACHE_TTL_FIXTURES_HOURS = float(os.environ.get("CACHE_TTL_FIXTURES_HOURS", "18") or 18)
+CACHE_TTL_EVENT_FIXTURES_HOURS = float(os.environ.get("CACHE_TTL_EVENT_FIXTURES_HOURS", "18") or 18)
+CACHE_TTL_ODDS_HOURS = float(os.environ.get("CACHE_TTL_ODDS_HOURS", "1") or 1)
+CACHE_TTL_SPECIALS_HOURS = float(os.environ.get("CACHE_TTL_SPECIALS_HOURS", "1") or 1)
+CACHE_TTL_RESULTS_HOURS = float(os.environ.get("CACHE_TTL_RESULTS_HOURS", "1") or 1)
+
+# Preserve the last real API functions before overriding them.
+_BB532_RAW_ODDS_API_GET = odds_api_get
+_BB532_RAW_FETCH_FOOTBALL_ODDS = fetch_football_odds
+_BB532_RAW_GET_EVENTS_FOR_DATE_EVENT_API = get_events_for_date_event_api
+_BB532_RAW_FETCH_EVENT_ODDS_EVENT_API = fetch_event_odds_event_api
+_BB532_RAW_FIND_SPECIAL_CANDIDATES_EVENT_ODDS = find_special_candidates_from_event_odds
+
+
+def _bb532_now_iso():
+    return now_utc().isoformat()
+
+
+def _bb532_parse_iso(value):
+    try:
+        dt = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _bb532_age_hours(saved_at):
+    dt = _bb532_parse_iso(saved_at)
+    if not dt:
+        return 999999
+    return (now_utc() - dt).total_seconds() / 3600
+
+
+def _bb532_date_key(target_date=None):
+    target_date = target_date or london_today()
+    try:
+        return target_date.isoformat()
+    except Exception:
+        return str(target_date)
+
+
+def _bb532_sport_key(sport_keys=None):
+    return ",".join(sport_keys or FOOTBALL_SPORT_KEYS)
+
+
+def _bb532_cache_bucket(name):
+    cache = load_cache_state()
+    cache.setdefault("v532", {})
+    cache["v532"].setdefault(name, {})
+    return cache, cache["v532"][name]
+
+
+def _bb532_save_cache(cache):
+    save_cache_state(cache)
+
+
+def _bb532_add_api_stat(path, params=None, status="ok"):
+    cache = load_cache_state()
+    root = cache.setdefault("v532", {})
+    stats = root.setdefault("api_usage", {})
+    stats["total_requests"] = int(stats.get("total_requests", 0) or 0) + 1
+    stats["last_request_at"] = _bb532_now_iso()
+    stats["last_path"] = str(path)
+    stats["last_status"] = str(status)
+    by_path = stats.setdefault("by_path", {})
+    family = str(path).split("?")[0]
+    by_path[family] = int(by_path.get(family, 0) or 0) + 1
+    today = london_today().isoformat()
+    by_day = stats.setdefault("by_day", {})
+    by_day[today] = int(by_day.get(today, 0) or 0) + 1
+    _bb532_save_cache(cache)
+
+
+def _bb532_add_cache_stat(kind, hit=True, saved_credit=1):
+    cache = load_cache_state()
+    root = cache.setdefault("v532", {})
+    stats = root.setdefault("api_usage", {})
+    key = "cache_hits" if hit else "cache_misses"
+    stats[key] = int(stats.get(key, 0) or 0) + 1
+    by_kind = stats.setdefault("cache_by_kind", {})
+    kind_stats = by_kind.setdefault(str(kind), {"hits": 0, "misses": 0})
+    if hit:
+        kind_stats["hits"] = int(kind_stats.get("hits", 0) or 0) + 1
+        stats["estimated_credits_saved"] = int(stats.get("estimated_credits_saved", 0) or 0) + int(saved_credit or 0)
+    else:
+        kind_stats["misses"] = int(kind_stats.get("misses", 0) or 0) + 1
+    _bb532_save_cache(cache)
+
+
+def odds_api_get(path, params=None):
+    try:
+        result = _BB532_RAW_ODDS_API_GET(path, params=params)
+        _bb532_add_api_stat(path, params=params, status="ok")
+        return result
+    except Exception as exc:
+        _bb532_add_api_stat(path, params=params, status=clean_api_error(exc))
+        raise
+
+
+def fetch_football_odds(target_date=None, sport_keys=None, force_refresh=False):
+    """v5.3.2: cached football odds loader. Normal scans should not call API repeatedly."""
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    if not force_refresh:
+        events, errors = read_football_cache(target_date, sport_keys, max_age_hours=CACHE_TTL_FIXTURES_HOURS)
+        if events is not None:
+            _bb532_add_cache_stat("football_odds", hit=True, saved_credit=max(1, len(sport_keys) * 3))
+            return events, errors
+        _bb532_add_cache_stat("football_odds", hit=False)
+    events, errors = _BB532_RAW_FETCH_FOOTBALL_ODDS(target_date, sport_keys)
+    save_football_cache(target_date, sport_keys, events, errors)
+    return events, errors
+
+
+def refresh_football_cache(target_date=None, sport_keys=None):
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    events, errors = _BB532_RAW_FETCH_FOOTBALL_ODDS(target_date, sport_keys)
+    save_football_cache(target_date, sport_keys, events, errors)
+    return events, errors
+
+
+def cached_or_refresh_football_odds(target_date=None, sport_keys=None):
+    return fetch_football_odds(target_date, sport_keys, force_refresh=False)
+
+
+def get_events_for_date(target_date=None, sport_keys=None, allow_refresh=True, max_age_hours=None):
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    events, errors = read_football_cache(target_date, sport_keys, max_age_hours=max_age_hours or CACHE_TTL_FIXTURES_HOURS)
+    if events is not None:
+        _bb532_add_cache_stat("fixtures", hit=True, saved_credit=max(1, len(sport_keys)))
+        return events, errors, "cache"
+    _bb532_add_cache_stat("fixtures", hit=False)
+    if not allow_refresh:
+        return [], errors or ["cache missing and refresh disabled"], "cache_missing"
+    events, errors = refresh_football_cache(target_date, sport_keys)
+    return events, errors, "api"
+
+
+def get_events_for_date_event_api(target_date=None, sport_keys=None, force_refresh=False):
+    """v5.3.2: cache /events fixture discovery so /findspecials does not refetch fixtures."""
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    key = f"{_bb532_date_key(target_date)}|{_bb532_sport_key(sport_keys)}"
+    cache, bucket = _bb532_cache_bucket("event_fixtures")
+    record = bucket.get(key)
+    if record and not force_refresh and _bb532_age_hours(record.get("saved_at")) <= CACHE_TTL_EVENT_FIXTURES_HOURS:
+        _bb532_add_cache_stat("event_fixtures", hit=True, saved_credit=max(1, len(sport_keys)))
+        return record.get("events", []), record.get("errors", [])
+    _bb532_add_cache_stat("event_fixtures", hit=False)
+    events, errors = _BB532_RAW_GET_EVENTS_FOR_DATE_EVENT_API(target_date, sport_keys)
+    bucket[key] = {
+        "saved_at": _bb532_now_iso(),
+        "target_date": _bb532_date_key(target_date),
+        "sport_keys": sport_keys,
+        "events": events or [],
+        "errors": errors or [],
+    }
+    _bb532_save_cache(cache)
+    return events, errors
+
+
+def fetch_event_odds_event_api(sport_key, event_id, market_keys, regions=None, force_refresh=False):
+    """v5.3.2: cache event-specific odds for 60 minutes by event + market batch."""
+    regions = (regions or EVENT_MARKET_REGIONS or ODDS_REGION).strip()
+    market_keys = sorted([str(m).strip().lower() for m in (market_keys or []) if str(m).strip()])
+    if not market_keys:
+        return None, []
+    cache_key = f"{sport_key}|{event_id}|{regions}|{','.join(market_keys)}"
+    cache, bucket = _bb532_cache_bucket("event_odds")
+    record = bucket.get(cache_key)
+    if record and not force_refresh and _bb532_age_hours(record.get("saved_at")) <= CACHE_TTL_ODDS_HOURS:
+        _bb532_add_cache_stat("event_odds", hit=True, saved_credit=max(1, len(market_keys)))
+        return record.get("data"), record.get("errors", [])
+    _bb532_add_cache_stat("event_odds", hit=False)
+    data, errors = _BB532_RAW_FETCH_EVENT_ODDS_EVENT_API(sport_key, event_id, market_keys, regions=regions)
+    bucket[cache_key] = {
+        "saved_at": _bb532_now_iso(),
+        "sport_key": sport_key,
+        "event_id": event_id,
+        "regions": regions,
+        "market_keys": market_keys,
+        "data": data,
+        "errors": errors or [],
+    }
+    _bb532_save_cache(cache)
+    return data, errors
+
+
+def _bb532_specials_cache_key(target_date=None, sport_keys=None):
+    return f"{_bb532_date_key(target_date)}|{_bb532_sport_key(sport_keys)}|min{SPECIALS_MIN_SCORE}|combo{globals().get('SPECIALS_COMBO_MIN_SCORE', 0)}"
+
+
+def get_cached_specials_analysis(target_date=None, sport_keys=None, force_refresh=False):
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    key = _bb532_specials_cache_key(target_date, sport_keys)
+    cache, bucket = _bb532_cache_bucket("specials_analysis")
+    record = bucket.get(key)
+    if record and not force_refresh and _bb532_age_hours(record.get("saved_at")) <= CACHE_TTL_SPECIALS_HOURS:
+        _bb532_add_cache_stat("specials_analysis", hit=True, saved_credit=10)
+        return record
+    _bb532_add_cache_stat("specials_analysis", hit=False)
+    events, event_errors = get_events_for_date_event_api(target_date, sport_keys, force_refresh=force_refresh)
+    candidates, singles, combos, diagnostics, errors = find_special_candidates_from_event_odds_with_combos(events, max_candidates=12)
+    record = {
+        "saved_at": _bb532_now_iso(),
+        "target_date": _bb532_date_key(target_date),
+        "sport_keys": sport_keys,
+        "events_count": len(events or []),
+        "event_errors": event_errors or [],
+        "candidates": candidates or [],
+        "singles": singles or [],
+        "combos": combos or [],
+        "diagnostics": diagnostics or [],
+        "errors": errors or [],
+    }
+    bucket[key] = record
+    _bb532_save_cache(cache)
+    return record
+
+
+def build_findspecials_message(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    analysis = get_cached_specials_analysis(target_date, sport_keys, force_refresh=False)
+    candidates = analysis.get("candidates", [])
+    singles = analysis.get("singles", [])
+    combos = analysis.get("combos", [])
+    diagnostics = analysis.get("diagnostics", [])
+    above = [c for c in candidates if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE]
+    discovered_specials = sorted({m for d in diagnostics for m in d.get("special_markets", [])})
+    discovered_svr = sorted({m for d in diagnostics for m in d.get("svr_markets", [])})
+    total_markets = sorted({m for d in diagnostics for m in d.get("markets", [])})
+    lines = [
+        "⭐ <b>THE BLACK BOOK SPECIALS DIAGNOSTIC</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Source: <b>Cache-first v5.3.2</b>",
+        f"Events checked: <b>{analysis.get('events_count', 0)}</b>",
+        f"Singles threshold: <b>{SPECIALS_MIN_SCORE}/100</b>",
+        f"Combo threshold: <b>{globals().get('SPECIALS_COMBO_MIN_SCORE', 0)}/100</b>",
+        "",
+        "<b>Optimised flow</b>",
+        "1️⃣ Events loaded from cache where possible",
+        "2️⃣ Event markets reused from cache",
+        "3️⃣ Event odds reused for 60 minutes",
+        "4️⃣ Specials analysis reused for 60 minutes",
+        "",
+        f"Markets discovered: <b>{len(total_markets)}</b>",
+        f"⚽ SVR-capable: {', '.join(discovered_svr[:12]) if discovered_svr else 'None'}",
+        f"⭐ Specials-capable: {', '.join(discovered_specials[:12]) if discovered_specials else 'None seen yet'}",
+        "",
+        f"Singles found: <b>{len(singles)}</b>",
+        f"Combos built: <b>{len(combos)}</b>",
+        f"Qualifying picks: <b>{len(above)}</b>",
+    ]
+    if diagnostics:
+        lines.append("")
+        lines.append("<b>Event coverage</b>")
+        for d in diagnostics[:6]:
+            event = d.get("event", {})
+            lines.append(
+                f"\n<b>{fixture_display(event.get('home_team'), event.get('away_team'))}</b>\n"
+                f"🕒 {kickoff_text(event.get('commence_time'))}\n"
+                f"Markets: <b>{len(d.get('markets', []))}</b> | Specials: <b>{len(d.get('special_markets', []))}</b>"
+            )
+    if combos:
+        lines.append("")
+        lines.append("<b>Best combo candidates</b>")
+        for i, c in enumerate(combos[:5], start=1):
+            status = "✅ qualifies" if int(c.get("score", 0)) >= globals().get("SPECIALS_COMBO_MIN_SCORE", SPECIALS_MIN_SCORE) else "below threshold"
+            lines.append(
+                f"\n<b>{i}. {c.get('selection')}</b>\n"
+                f"{fixture_display(c.get('home_team'), c.get('away_team'))}\n"
+                f"{c.get('type')} | {format_odds(c.get('best_price'))} | <b>{c.get('score')}/100</b> — {status}\n"
+                f"Markets: <code>{c.get('market_key')}</code>"
+            )
+    if singles:
+        lines.append("")
+        lines.append("<b>Best single candidates</b>")
+        for i, c in enumerate(singles[:5], start=1):
+            status = "✅ qualifies" if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE else "below threshold"
+            lines.append(
+                f"\n<b>{i}. {c.get('selection')}</b>\n"
+                f"{fixture_display(c.get('home_team'), c.get('away_team'))}\n"
+                f"{c.get('type')} | {format_odds(c.get('best_price'))} | <b>{c.get('score')}/100</b> — {status}\n"
+                f"Bookmakers: {c.get('bookmaker_count', 0)} | Market: <code>{c.get('market_key')}</code>"
+            )
+        lines.append("")
+        lines.append("Use <code>/specials today</code> or <code>/specials tomorrow</code> to post qualifying Specials to ⭐ Specials.")
+    elif not combos:
+        lines.append("")
+        lines.append("No Special candidates were found from the cached event-specific markets.")
+    all_errors = (analysis.get("event_errors", []) or []) + (analysis.get("errors", []) or [])
+    if all_errors:
+        lines.append("")
+        lines.append("<b>API notes</b>")
+        for err in all_errors[:12]:
+            lines.append(f"• {err}")
+    return "\n".join(lines)
+
+
+def send_specials_from_scan(events=None, target_date=None, sport_keys=None, force_refresh=False):
+    """v5.3.2: posts from cached specials analysis rather than repeating discovery/odds calls."""
+    if not SPECIALS_ENABLED:
+        return {"posted": 0, "candidates": 0, "errors": []}
+    if target_date is None:
+        target_date = london_today()
+    analysis = get_cached_specials_analysis(target_date, sport_keys or FOOTBALL_SPORT_KEYS, force_refresh=force_refresh)
+    combos = analysis.get("combos", []) or []
+    singles = analysis.get("singles", []) or []
+    qualifying_combos = [c for c in combos if int(c.get("score", 0)) >= globals().get("SPECIALS_COMBO_MIN_SCORE", SPECIALS_MIN_SCORE)]
+    qualifying_singles = [c for c in singles if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE]
+    posting_pool = qualifying_combos if globals().get("SPECIALS_USE_COMBOS_FIRST", True) and qualifying_combos else qualifying_singles
+    posted = 0
+    send_errors = []
+    for candidate in posting_pool[:max(1, SPECIALS_MAX_POSTS)]:
+        response = send_to_specials_topic(build_special_card(candidate))
+        if getattr(response, "status_code", 500) == 200:
+            posted += 1
+        else:
+            send_errors.append(getattr(response, "text", "special send failed"))
+    return {
+        "posted": posted,
+        "candidates": len(posting_pool),
+        "combo_candidates": len(qualifying_combos),
+        "single_candidates": len(qualifying_singles),
+        "errors": (analysis.get("event_errors", []) or []) + (analysis.get("errors", []) or []) + send_errors,
+    }
+
+
+def force_specials_post(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    # Force command is admin-only and may refresh data, but all later member requests use the saved cache.
+    result = send_specials_from_scan(target_date=target_date, sport_keys=sport_keys, force_refresh=True)
+    lines = [
+        "⭐ <b>SPECIALS POST</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Qualifying combos: <b>{result.get('combo_candidates', 0)}</b>",
+        f"Qualifying singles: <b>{result.get('single_candidates', 0)}</b>",
+        f"Posted to ⭐ Specials: <b>{result.get('posted', 0)}</b>",
+        "",
+        "<i>Admin force refresh completed. Cached results are now reused by normal commands.</i>",
+    ]
+    if result.get("errors"):
+        lines.append("")
+        lines.append("<b>API notes</b>")
+        for err in result.get("errors", [])[:12]:
+            lines.append(f"• {err}")
+    if result.get("posted", 0) <= 0:
+        lines.append("")
+        lines.append("Nothing posted. Run <code>/findspecials</code> to see cached candidate scores.")
+    return "\n".join(lines)
+
+
+def build_apiusage_message():
+    cache = load_cache_state()
+    root = cache.get("v532", {})
+    stats = root.get("api_usage", {})
+    football_records = len((cache.get("football", {}) or {}))
+    event_fixtures = len((root.get("event_fixtures", {}) or {}))
+    event_odds = len((root.get("event_odds", {}) or {}))
+    specials = len((root.get("specials_analysis", {}) or {}))
+    lines = [
+        "📊 <b>THE BLACK BOOK API USAGE</b>",
+        "",
+        f"Version: <b>{VERSION}</b>",
+        f"API requests tracked: <b>{int(stats.get('total_requests', 0) or 0)}</b>",
+        f"Cache hits: <b>{int(stats.get('cache_hits', 0) or 0)}</b>",
+        f"Cache misses: <b>{int(stats.get('cache_misses', 0) or 0)}</b>",
+        f"Estimated credits saved: <b>{int(stats.get('estimated_credits_saved', 0) or 0)}</b>",
+        "",
+        "<b>Cached records</b>",
+        f"Fixtures/odds cache: <b>{football_records}</b>",
+        f"Event fixtures cache: <b>{event_fixtures}</b>",
+        f"Event odds cache: <b>{event_odds}</b>",
+        f"Specials analysis cache: <b>{specials}</b>",
+        "",
+        f"Last API path: <code>{stats.get('last_path', 'None')}</code>",
+        f"Last API status: <code>{stats.get('last_status', 'None')}</code>",
+        f"Last API time: <code>{stats.get('last_request_at', 'None')}</code>",
+    ]
+    by_kind = stats.get("cache_by_kind", {}) or {}
+    if by_kind:
+        lines.append("")
+        lines.append("<b>Cache detail</b>")
+        for kind, values in sorted(by_kind.items()):
+            lines.append(f"• {kind}: {values.get('hits', 0)} hits / {values.get('misses', 0)} misses")
+    by_path = stats.get("by_path", {}) or {}
+    if by_path:
+        lines.append("")
+        lines.append("<b>API calls by path</b>")
+        for path, count in sorted(by_path.items(), key=lambda item: item[1], reverse=True)[:8]:
+            lines.append(f"• <code>{path}</code>: <b>{count}</b>")
+    return "\n".join(lines)
+
+
+# Scheduler helpers can call these to prime data without posting.
+def prime_today_cache():
+    today = london_today()
+    events, errors, source = get_events_for_date(today, FOOTBALL_SPORT_KEYS, allow_refresh=True)
+    event_api_events, event_api_errors = get_events_for_date_event_api(today, FOOTBALL_SPORT_KEYS, force_refresh=False)
+    return {"date": today.isoformat(), "fixtures": len(events), "event_fixtures": len(event_api_events), "source": source, "errors": (errors or []) + (event_api_errors or [])}
+
+
+def prime_tomorrow_cache():
+    tomorrow = london_today() + timedelta(days=1)
+    events, errors, source = get_events_for_date(tomorrow, FOOTBALL_SPORT_KEYS, allow_refresh=True)
+    event_api_events, event_api_errors = get_events_for_date_event_api(tomorrow, FOOTBALL_SPORT_KEYS, force_refresh=False)
+    return {"date": tomorrow.isoformat(), "fixtures": len(events), "event_fixtures": len(event_api_events), "source": source, "errors": (errors or []) + (event_api_errors or [])}
+
+
+# ============================================================
+# v5.3.2 Specials Combo Posting Override
+# User requirement: Specials channel should mainly post ONE mixed combo
+# as a Double, Treble or 4-fold. The combo can mix any supported Specials
+# legs: shots, corners, cards, goalscorers, assists, BTTS/goals, etc.
+# ============================================================
+
+try:
+    LATEST_CHANGES.insert(0, "v5.3.2 Specials Combo Posting: Specials now posts one strongest mixed Double/Treble/4-fold combo first, with singles only as fallback.")
+except Exception:
+    pass
+
+# Defaults can still be overridden in Render environment variables.
+SPECIALS_COMBO_MAX_LEGS = int(os.environ.get("SPECIALS_COMBO_MAX_LEGS", "4") or 4)
+SPECIALS_COMBO_MIN_LEGS = int(os.environ.get("SPECIALS_COMBO_MIN_LEGS", "2") or 2)
+SPECIALS_COMBO_POSTS = int(os.environ.get("SPECIALS_COMBO_POSTS", "1") or 1)
+SPECIALS_COMBO_MIN_ODDS = float(os.environ.get("SPECIALS_COMBO_MIN_ODDS", "2.0") or 2.0)
+SPECIALS_COMBO_MAX_ODDS = float(os.environ.get("SPECIALS_COMBO_MAX_ODDS", "18.0") or 18.0)
+SPECIALS_COMBO_IDEAL_MIN_ODDS = float(os.environ.get("SPECIALS_COMBO_IDEAL_MIN_ODDS", "3.0") or 3.0)
+SPECIALS_COMBO_IDEAL_MAX_ODDS = float(os.environ.get("SPECIALS_COMBO_IDEAL_MAX_ODDS", "12.0") or 12.0)
+SPECIALS_USE_COMBOS_FIRST = True
+
+
+def _bb532_combo_label(leg_count):
+    if int(leg_count or 0) == 2:
+        return "DOUBLE"
+    if int(leg_count or 0) == 3:
+        return "TREBLE"
+    if int(leg_count or 0) >= 4:
+        return "4-FOLD"
+    return "COMBO"
+
+
+def _bb532_fixture_key_from_candidate(c):
+    return str(c.get("event_id") or c.get("fixture") or f"{c.get('home_team')}|{c.get('away_team')}|{c.get('kickoff_time')}")
+
+
+def _bb532_combo_is_valid(legs):
+    legs = list(legs or [])
+    if len(legs) < SPECIALS_COMBO_MIN_LEGS or len(legs) > SPECIALS_COMBO_MAX_LEGS:
+        return False
+
+    seen_selections = set()
+    family_by_fixture = {}
+    same_fixture_count = {}
+
+    for leg in legs:
+        price = _special_decimal(leg)
+        if price <= 1:
+            return False
+
+        fixture_key = _bb532_fixture_key_from_candidate(leg)
+        family = _special_market_family(leg.get("market_key"))
+        sel_key = (fixture_key, str(leg.get("market_key")), str(leg.get("selection")))
+        if sel_key in seen_selections:
+            return False
+        seen_selections.add(sel_key)
+
+        family_key = (fixture_key, family)
+        family_by_fixture[family_key] = family_by_fixture.get(family_key, 0) + 1
+        same_fixture_count[fixture_key] = same_fixture_count.get(fixture_key, 0) + 1
+
+        # Avoid two shots/corners/cards type legs from the same fixture.
+        if family_by_fixture[family_key] > 1:
+            return False
+
+    # Allow 2 legs from one fixture if they are different families, but avoid a full 4-leg all from one game.
+    if len(legs) >= 3 and len(same_fixture_count) == 1:
+        return False
+
+    return True
+
+
+def _bb532_special_combo_value_score(odds, leg_count):
+    try:
+        odds = float(odds)
+        leg_count = int(leg_count)
+    except Exception:
+        return 0
+
+    if SPECIALS_COMBO_IDEAL_MIN_ODDS <= odds <= SPECIALS_COMBO_IDEAL_MAX_ODDS:
+        return 96
+    if SPECIALS_COMBO_MIN_ODDS <= odds < SPECIALS_COMBO_IDEAL_MIN_ODDS:
+        return 82
+    if SPECIALS_COMBO_IDEAL_MAX_ODDS < odds <= SPECIALS_COMBO_MAX_ODDS:
+        return 76 if leg_count <= 3 else 68
+    if odds > SPECIALS_COMBO_MAX_ODDS:
+        return 42
+    return 45
+
+
+def assess_special_combo(legs):
+    legs = list(legs or [])
+    if not _bb532_combo_is_valid(legs):
+        return None
+
+    odds = _special_combo_odds(legs)
+    if odds <= 1:
+        return None
+
+    leg_count = len(legs)
+    avg_score = sum(int(l.get("score", 0) or 0) for l in legs) / leg_count
+    avg_bookmakers = sum(int(l.get("bookmaker_count", 0) or 0) for l in legs) / leg_count
+    families = {_special_market_family(l.get("market_key")) for l in legs}
+    fixtures = {_bb532_fixture_key_from_candidate(l) for l in legs}
+
+    family_diversity = len(families) / max(1, leg_count)
+    fixture_diversity = len(fixtures) / max(1, leg_count)
+    diversity_score = round((family_diversity * 55) + (fixture_diversity * 45))
+    diversity_score = max(60, min(100, diversity_score))
+
+    value_score = _bb532_special_combo_value_score(odds, leg_count)
+    coverage_score = 94 if avg_bookmakers >= 5 else (84 if avg_bookmakers >= 3 else 70)
+
+    risk_penalty = 0
+    if leg_count == 3:
+        risk_penalty += 5
+    elif leg_count >= 4:
+        risk_penalty += 10
+    if odds > SPECIALS_COMBO_IDEAL_MAX_ODDS:
+        risk_penalty += 6
+    if len(families) == 1:
+        risk_penalty += 10
+    if len(fixtures) == 1:
+        risk_penalty += 8
+
+    final_score = round(
+        (avg_score * 0.48)
+        + (value_score * 0.22)
+        + (diversity_score * 0.18)
+        + (coverage_score * 0.12)
+        - risk_penalty
+    )
+    final_score = max(0, min(100, int(final_score)))
+
+    first = legs[0]
+    combo_label = _bb532_combo_label(leg_count)
+    fixture_names = []
+    for leg in legs:
+        fx = str(leg.get("fixture") or "")
+        if fx and fx not in fixture_names:
+            fixture_names.append(fx)
+
+    reasons = [
+        f"Built as a mixed Specials {combo_label.lower()} rather than separate single tips",
+        "Legs are selected from the strongest cached Specials markets",
+        "Scored on leg quality, combined price, market mix and bookmaker coverage",
+    ]
+    if len(families) >= 2:
+        reasons.append("Uses a mix of markets instead of repeating the same angle")
+    if len(fixtures) >= 2:
+        reasons.append("Spread across more than one fixture to reduce single-game dependency")
+
+    return {
+        "kind": "combo",
+        "event": first.get("event"),
+        "fixture": " / ".join(fixture_names[:4]) if fixture_names else first.get("fixture"),
+        "home_team": first.get("home_team"),
+        "away_team": first.get("away_team"),
+        "kickoff_time": first.get("kickoff_time"),
+        "sport_key": first.get("sport_key"),
+        "market_key": "combo:" + "+".join(sorted(families)),
+        "selection": " + ".join(_special_leg_text(l) for l in legs),
+        "legs": legs,
+        "best_price": odds,
+        "score": final_score,
+        "reasons": reasons[:5],
+        "bookmaker_count": int(round(avg_bookmakers)),
+        "type": f"💎 SPECIALS {combo_label}",
+        "combo_label": combo_label,
+        "combo_components": {
+            "average_leg_score": int(round(avg_score)),
+            "value_score": int(value_score),
+            "diversity_score": int(diversity_score),
+            "coverage_score": int(coverage_score),
+            "risk_penalty": int(risk_penalty),
+        },
+    }
+
+
+def build_special_combos_from_candidates(candidates, max_combos=40):
+    strong_legs = []
+    for c in candidates or []:
+        # Keep usable legs below posting threshold so combos can still form, but reject weak noise.
+        if int(c.get("score", 0) or 0) < max(70, SPECIALS_MIN_SCORE - 16):
+            continue
+        if _special_decimal(c) <= 1:
+            continue
+        strong_legs.append(c)
+
+    # Pre-filter to protect runtime/API; this is all local cached analysis, no new API calls.
+    strong_legs.sort(key=lambda x: (int(x.get("score", 0) or 0), int(x.get("bookmaker_count", 0) or 0), -abs(float(x.get("best_price", 0) or 0) - 2.0)), reverse=True)
+    strong_legs = strong_legs[:18]
+
+    combos = []
+    min_size = max(2, SPECIALS_COMBO_MIN_LEGS)
+    max_size = min(SPECIALS_COMBO_MAX_LEGS, len(strong_legs), 4)
+
+    for size in range(min_size, max_size + 1):
+        for parts in itertools.combinations(strong_legs, size):
+            combo = assess_special_combo(parts)
+            if not combo:
+                continue
+            odds = float(combo.get("best_price", 0) or 0)
+            # Keep diagnostics realistic; no silly 50/1 monster combos.
+            if odds > SPECIALS_COMBO_MAX_ODDS * 1.35:
+                continue
+            combos.append(combo)
+
+    unique = {}
+    for combo in combos:
+        key = tuple(sorted((str(l.get("fixture")), str(l.get("market_key")), str(l.get("selection"))) for l in combo.get("legs", [])))
+        if key not in unique or int(combo.get("score", 0)) > int(unique[key].get("score", 0)):
+            unique[key] = combo
+
+    combos = list(unique.values())
+    # Prefer qualifying 3/4-leg combos when scores are close, but never at the expense of quality.
+    combos.sort(key=lambda c: (int(c.get("score", 0) or 0), min(len(c.get("legs", [])), 4), -abs(float(c.get("best_price", 0) or 0) - 6.0)), reverse=True)
+    return combos[:max_combos]
+
+
+def build_special_card(candidate):
+    score = int(candidate.get("score", 0) or 0)
+    odds = float(candidate.get("best_price", 0) or 0)
+    is_combo = candidate.get("kind") == "combo" or bool(candidate.get("legs"))
+    header_type = candidate.get("type", "📈 MARKET SPECIAL")
+    lines = [
+        "⭐ <b>THE BLACK BOOK SPECIAL</b>",
+        "━━━━━━━━━━━━━━",
+        "",
+        f"{header_type}",
+        "",
+    ]
+
+    if is_combo:
+        lines.append(f"<b>🎯 {candidate.get('combo_label', _bb532_combo_label(len(candidate.get('legs', []))))} Selection</b>")
+        lines.append("")
+        for i, leg in enumerate(candidate.get("legs", []), start=1):
+            lines.append(f"<b>{i}. {fixture_display(leg.get('home_team'), leg.get('away_team'))}</b>")
+            lines.append(f"🕒 {kickoff_text(leg.get('kickoff_time'))}")
+            lines.append(f"🎯 {_special_leg_text(leg)}")
+            lines.append(f"📊 {format_odds(_special_decimal(leg))} | <code>{leg.get('market_key')}</code>")
+            lines.append("")
+        lines.append(f"📊 Combined Odds: <b>{format_odds(odds)}</b>")
+    else:
+        lines.extend([
+            f"<b>{fixture_display(candidate.get('home_team'), candidate.get('away_team'))}</b>",
+            f"🏆 {compact_league_name(candidate.get('sport_key'))} | 🕒 {kickoff_text(candidate.get('kickoff_time'))}",
+            "",
+            f"🎯 <b>{candidate.get('selection')}</b>",
+            f"📊 Odds: <b>{format_odds(odds)}</b>",
+        ])
+
+    lines.extend([
+        f"💎 Rating: <b>{special_rating(score)}</b>",
+        f"🧠 Special Score: <b>{score}/100</b>",
+    ])
+
+    if candidate.get("combo_components"):
+        cc = candidate.get("combo_components", {})
+        lines.extend([
+            "",
+            "<b>Decision Score</b>",
+            f"• Leg quality: <b>{cc.get('average_leg_score', 0)}/100</b>",
+            f"• Odds value: <b>{cc.get('value_score', 0)}/100</b>",
+            f"• Market/fixture mix: <b>{cc.get('diversity_score', 0)}/100</b>",
+            f"• Coverage: <b>{cc.get('coverage_score', 0)}/100</b>",
+            f"• Risk penalty: <b>-{cc.get('risk_penalty', 0)}</b>",
+        ])
+
+    lines.append("")
+    lines.append("<b>Why it made Specials</b>")
+    for reason in candidate.get("reasons", [])[:5]:
+        lines.append(f"• {reason}")
+
+    lines.extend([
+        "",
+        "<i>Specials are combo-first. Singles only post if no strong double/treble/4-fold qualifies.</i>",
+        "",
+        "📚 The Black Book",
+        "Find The Edge.",
+    ])
+    return "\n".join(lines)
+
+
+def find_special_candidates_from_event_odds_with_combos(events, max_candidates=None):
+    singles, diagnostics, errors = find_special_candidates_from_event_odds(events, max_candidates=60)
+    combos = build_special_combos_from_candidates(singles, max_combos=40)
+    max_candidates = max_candidates or 12
+    # Diagnostics still expose singles, but posting is combo-first.
+    combined = combos + singles
+    combined.sort(key=lambda r: (1 if r.get("kind") == "combo" else 0, int(r.get("score", 0) or 0), float(r.get("best_price", 0) or 0)), reverse=True)
+    return combined[:max_candidates], singles, combos, diagnostics, errors
+
+
+def send_specials_from_scan(events=None, target_date=None, sport_keys=None, force_refresh=False):
+    """v5.3.2: Specials channel posts one strongest mixed combo first."""
+    if not SPECIALS_ENABLED:
+        return {"posted": 0, "candidates": 0, "errors": []}
+    if target_date is None:
+        target_date = london_today()
+
+    analysis = get_cached_specials_analysis(target_date, sport_keys or FOOTBALL_SPORT_KEYS, force_refresh=force_refresh)
+    combos = analysis.get("combos", []) or []
+    singles = analysis.get("singles", []) or []
+
+    qualifying_combos = [c for c in combos if int(c.get("score", 0)) >= SPECIALS_COMBO_MIN_SCORE]
+    qualifying_singles = [c for c in singles if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE]
+
+    # Main requirement: one mixed double/treble/4-fold. Singles are fallback only.
+    posting_pool = qualifying_combos[:SPECIALS_COMBO_POSTS] if qualifying_combos else qualifying_singles[:max(1, SPECIALS_MAX_POSTS)]
+
+    posted = 0
+    send_errors = []
+    for candidate in posting_pool:
+        response = send_to_specials_topic(build_special_card(candidate))
+        if getattr(response, "status_code", 500) == 200:
+            posted += 1
+        else:
+            send_errors.append(getattr(response, "text", "special send failed"))
+
+    return {
+        "posted": posted,
+        "candidates": len(posting_pool),
+        "combo_candidates": len(qualifying_combos),
+        "single_candidates": len(qualifying_singles),
+        "errors": (analysis.get("event_errors", []) or []) + (analysis.get("errors", []) or []) + send_errors,
+    }
 
 
 if __name__ == "__main__":
