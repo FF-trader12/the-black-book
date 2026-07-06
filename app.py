@@ -9431,6 +9431,647 @@ def build_assistant_today_summary(from_user, target_date=None):
 
 
 
+# ==================================================
+# v5.4.0 BLACK BOOK CONVERSATION ENGINE + MEMORY
+# ==================================================
+# Goals:
+# - Make assistant replies sound like an analyst, not a database.
+# - Remember the last pick/fixture/intent per user so follow-ups like
+#   "why?", "would you stake more?" and "what about tomorrow?" work.
+# - Keep replies grounded in cached SVR, cached Accas, cached Specials and ledger.
+# - Do not trigger fresh API scans from conversation replies.
+
+try:
+    CONVERSATION_MEMORY_FILE = os.environ.get(
+        "CONVERSATION_MEMORY_FILE",
+        str(DATA_DIR / "conversation_memory.json")
+    )
+except Exception:
+    CONVERSATION_MEMORY_FILE = os.environ.get(
+        "CONVERSATION_MEMORY_FILE",
+        "/tmp/the_black_book/conversation_memory.json"
+    )
+
+
+def _bb_read_json(path, default):
+    try:
+        p = Path(path)
+        if not p.exists():
+            return default
+        with p.open("r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, type(default)) else default
+    except Exception:
+        return default
+
+
+def _bb_write_json(path, data):
+    try:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(p.suffix + ".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+        tmp.replace(p)
+        return True
+    except Exception:
+        return False
+
+
+def memory_key(chat_id, user_id):
+    return f"{chat_id}|{user_id}"
+
+
+def load_conversation_memory():
+    return _bb_read_json(CONVERSATION_MEMORY_FILE, {})
+
+
+def save_conversation_memory(data):
+    return _bb_write_json(CONVERSATION_MEMORY_FILE, data if isinstance(data, dict) else {})
+
+
+def get_user_memory(chat_id, user_id):
+    if not chat_id or not user_id:
+        return {}
+    mem = load_conversation_memory().get(memory_key(chat_id, user_id), {})
+    if not isinstance(mem, dict):
+        return {}
+    try:
+        updated = datetime.fromisoformat(str(mem.get("updated_at", "")).replace("Z", "+00:00"))
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=timezone.utc)
+        # Keep short practical memory only. Old context expires.
+        if (now_utc() - updated.astimezone(timezone.utc)).total_seconds() > 6 * 3600:
+            return {}
+    except Exception:
+        pass
+    return mem
+
+
+def update_user_memory(chat_id, user_id, **kwargs):
+    if not chat_id or not user_id:
+        return False
+    data = load_conversation_memory()
+    key = memory_key(chat_id, user_id)
+    current = data.get(key, {}) if isinstance(data.get(key, {}), dict) else {}
+    current.update({k: v for k, v in kwargs.items() if v is not None})
+    current["updated_at"] = now_utc().isoformat()
+    data[key] = current
+    return save_conversation_memory(data)
+
+
+# Override the old in-memory context helpers so existing calls also persist.
+def assistant_set_context(chat_id, user_id, data):
+    if not chat_id or not user_id:
+        return
+    payload = {"last_intent": None, **(data or {})}
+    try:
+        ASSISTANT_CONTEXT[assistant_context_key(chat_id, user_id)] = {"updated_at": time.time(), **payload}
+    except Exception:
+        pass
+    update_user_memory(chat_id, user_id, **payload)
+
+
+def assistant_get_context(chat_id, user_id):
+    # Prefer persistent v5.4 memory, fallback to old runtime dict.
+    mem = get_user_memory(chat_id, user_id)
+    if mem:
+        return mem
+    try:
+        ctx = ASSISTANT_CONTEXT.get(assistant_context_key(chat_id, user_id), {})
+        if ctx and time.time() - float(ctx.get("updated_at", 0) or 0) <= 3600:
+            return ctx
+    except Exception:
+        pass
+    return {}
+
+
+def bb_escape(text):
+    try:
+        import html
+        return html.escape(str(text or ""), quote=False)
+    except Exception:
+        return str(text or "")
+
+
+def pick_title(p):
+    if not p:
+        return "the latest Black Book pick"
+    selection = str(p.get("selection") or p.get("name") or "Selection").strip()
+    fixture = str(p.get("fixture") or "").strip()
+    if fixture:
+        return f"{selection} ({fixture})"
+    return selection
+
+
+def pick_category(p):
+    return str((p or {}).get("category") or "SVR").upper()
+
+
+def pick_score(p):
+    try:
+        return int(float((p or {}).get("fixture_score") or (p or {}).get("score") or 0))
+    except Exception:
+        return 0
+
+
+def pick_odds_text(p):
+    return str((p or {}).get("odds_fractional") or (p or {}).get("odds") or "N/A")
+
+
+def analyst_score_band(score):
+    try:
+        score = int(score)
+    except Exception:
+        score = 0
+    if score >= 90:
+        return "strong_confidence", "Very strong", "🟢"
+    if score >= 80:
+        return "positive_cautious", "Positive", "🟢"
+    if score >= 70:
+        return "playable", "Playable", "🟡"
+    if score >= 60:
+        return "watchlist", "Watchlist", "🟠"
+    return "quiet", "Not strong enough", "🔴"
+
+
+def choose_template(intent, band="default", seed=""):
+    templates = {
+        "today_opinion": {
+            "strong_confidence": [
+                "I like today’s card. There isn’t loads of forced volume, but the main route has come through the model strongly.",
+                "Today looks decent. The card is selective, but the standout pick has enough quality to be taken seriously.",
+            ],
+            "positive_cautious": [
+                "I like today’s card, but I wouldn’t go heavy. The main angle is playable, not a banker.",
+                "It’s a decent card. There’s an angle I like, but I’d still keep staking sensible.",
+                "The card is positive overall. I’d focus on the strongest route rather than trying to force too much around it.",
+            ],
+            "playable": [
+                "It’s playable, but not a day I’d be throwing big stakes at.",
+                "There’s something there, but it’s more measured than aggressive today.",
+            ],
+            "quiet": [
+                "It’s a quiet card. I’d rather protect the bank than force weak action.",
+                "Nothing is screaming out yet. Better to wait for a clean setup than chase bets for the sake of it.",
+            ],
+        },
+        "best_bet": {
+            "default": [
+                "My main pick is the strongest route the model has returned today.",
+                "If I had to focus on one, this is the one I’d look at first.",
+                "This is the route I’d treat as the main angle from today’s card.",
+            ]
+        },
+        "acca": {
+            "default": [
+                "The acca is playable, but I’d keep it small. Accas are side plays, not the main stake.",
+                "I don’t mind the acca, but it needs multiple legs to land, so I’d treat it as higher variance.",
+                "The acca is fine as a small add-on. I wouldn’t make it the main bet of the day.",
+            ]
+        },
+        "specials": {
+            "default": [
+                "Specials are always a higher-variance area, so I’d keep the stake controlled.",
+                "The Specials combo is more of an edge play than a safe route. Small stake only for me.",
+                "I like the Specials angle if you’re comfortable with variance, but it’s not where I’d put the biggest stake.",
+            ]
+        },
+        "why": {
+            "default": [
+                "The reason this made the card is that the model liked the overall profile rather than just the name of the team.",
+                "It passed because the price, confidence and market profile lined up well enough.",
+                "The model didn’t pick this randomly — it cleared the threshold because the route had enough value and confidence.",
+            ]
+        },
+        "stake": {
+            "default": [
+                "I wouldn’t increase the stake just because it looks good. Keep it proportional to the risk.",
+                "I’d keep the staking controlled. The edge is there, but football still has variance.",
+                "For me, this is a sensible-stake play rather than something to overexpose the bank on.",
+            ]
+        }
+    }
+    group = templates.get(intent, {}).get(band) or templates.get(intent, {}).get("default") or [""]
+    idx = abs(hash(str(seed))) % len(group)
+    return group[idx]
+
+
+def memory_payload_from_pick(p, intent=None, target_date=None):
+    if not p:
+        return {"last_intent": intent, "target_date": (target_date or london_today()).isoformat()}
+    return {
+        "last_intent": intent,
+        "target_date": (target_date or london_today()).isoformat(),
+        "last_selection": str(p.get("selection") or ""),
+        "last_fixture": str(p.get("fixture") or ""),
+        "last_category": pick_category(p),
+        "last_score": pick_score(p),
+        "last_odds": pick_odds_text(p),
+    }
+
+
+def format_bbie_verdict(score, category="SVR", status="Published"):
+    band, label, emoji = analyst_score_band(score)
+    return "\n".join([
+        "",
+        "🧠 <b>BBIE Verdict</b>",
+        f"{emoji} <b>{label}</b>",
+        f"Confidence: <b>{int(score)}/100</b>",
+        f"Category: <b>{bb_escape(category.title())}</b>",
+        f"Status: <b>{bb_escape(status)}</b>",
+    ])
+
+
+def official_best_pick_for_assistant(target_date=None, category=None):
+    target_date = target_date or london_today()
+    picks, source = all_cached_or_ledger_picks(target_date)
+    if category:
+        filtered = [p for p in picks if pick_category(p) == str(category).upper()]
+    else:
+        filtered = list(picks)
+    if not filtered:
+        return None, source
+    return max(filtered, key=pick_strength), source
+
+
+def build_assistant_today_summary(from_user, target_date=None):
+    target_date = target_date or london_today()
+    picks, source = all_cached_or_ledger_picks(target_date)
+    specials = cached_specials_summary_for_assistant(target_date)
+    best = max(picks, key=pick_strength, default=None)
+    user = assistant_user_label(from_user)
+
+    if not best and not (specials and specials.get("ready")):
+        return "\n".join([
+            f"{user}",
+            "",
+            "📚 <b>THE BLACK BOOK VIEW</b>",
+            "",
+            choose_template("today_opinion", "quiet", seed=str(user)+str(target_date)),
+            "",
+            "I can’t see any cached SVR picks, cached Accas or cached Specials for this date yet.",
+            "No fresh API scan was triggered from this reply.",
+            "",
+            "📍 Check the Football SVR topic after the scheduled scan, or an admin can force a refresh.",
+            "",
+            "<i>Find The Edge.</i>",
+        ])
+
+    if best:
+        score = pick_score(best)
+        band, label, emoji = analyst_score_band(score)
+        category = pick_category(best)
+        intro = choose_template("today_opinion", band, seed=str(user)+pick_title(best))
+        risk_note = "It’s still not a banker — football has variance, so I’d keep staking sensible."
+        if category == "SAFE":
+            risk_note = "This is the lower-risk route on the card, but I still wouldn’t over-stake it."
+        elif category == "VALUE":
+            risk_note = "The value is there, but it needs the route to play out properly, so sensible stakes only."
+        elif category == "RISKY":
+            risk_note = "This is higher-risk by design. I’d keep it small even if the score looks good."
+        lines = [
+            f"{user}",
+            "",
+            "📚 <b>THE BLACK BOOK VIEW</b>",
+            f"📅 <b>{scan_date_label(target_date)}</b>",
+            "",
+            intro,
+            "",
+            f"The main angle is <b>{bb_escape(str(best.get('selection') or 'Selection'))}</b>.",
+            f"Fixture: <i>{bb_escape(str(best.get('fixture') or ''))}</i>",
+            f"Odds: <b>{bb_escape(pick_odds_text(best))}</b>",
+            "",
+            risk_note,
+            "",
+            f"<b>My view:</b> {label.lower()} profile — playable, but keep the stake matched to the risk.",
+            format_bbie_verdict(score, category, "Published ✅"),
+            "",
+        ]
+        if specials and specials.get("ready"):
+            lines.extend(["⭐ There is also a Specials angle cached if you want a higher-variance add-on.", ""])
+        lines.extend(["You can ask: <i>why this bet?</i>, <i>what’s safest?</i>, or <i>split £20</i>.", "", "<i>Find The Edge.</i>"])
+        return "\n".join(lines)
+
+    # Specials-only fallback.
+    return "\n".join([
+        f"{user}",
+        "",
+        "📚 <b>THE BLACK BOOK VIEW</b>",
+        "",
+        "No SVR pick is cached yet, but there is a Specials card ready.",
+        "",
+        format_special_for_assistant(specials.get("best"), "Best Special"),
+        "",
+        choose_template("specials", "default", seed=str(user)),
+        "",
+        "<i>Find The Edge.</i>",
+    ])
+
+
+def build_assistant_best_bet(from_user, target_date=None, category=None):
+    target_date = target_date or london_today()
+    p, source = official_best_pick_for_assistant(target_date, category)
+    user = assistant_user_label(from_user)
+    if not p:
+        label = f"{str(category).title()} " if category else ""
+        return "\n".join([
+            f"{user}",
+            "",
+            "🎯 <b>Best Bet Check</b>",
+            "",
+            f"I can’t see a cached {label}pick for that date yet.",
+            "I wouldn’t guess or force one — wait for the official card or ask an admin to refresh.",
+        ])
+    score = pick_score(p)
+    cat = pick_category(p)
+    opener = choose_template("best_bet", "default", seed=str(user)+pick_title(p))
+    title = "Best Bet Today"
+    if category == "SAFE":
+        title = "Safest Angle"
+    elif category == "VALUE":
+        title = "Best Value Angle"
+    elif category == "RISKY":
+        title = "Risky Angle"
+    return "\n".join([
+        f"{user}",
+        "",
+        f"🎯 <b>{title}</b>",
+        "",
+        opener,
+        "",
+        f"<b>{bb_escape(str(p.get('selection') or 'Selection'))}</b>",
+        f"<i>{bb_escape(str(p.get('fixture') or ''))}</i>",
+        f"Odds: <b>{bb_escape(pick_odds_text(p))}</b>",
+        "",
+        "It’s based on the official cached Black Book card, not a fresh scan from chat.",
+        format_bbie_verdict(score, cat, "Published ✅"),
+        "",
+        "<i>Find The Edge.</i>",
+    ])
+
+
+def build_assistant_pick_explain(from_user, topic_name, target_date=None, context=None):
+    target_date = target_date or london_today()
+    user = assistant_user_label(from_user)
+    p = None
+    if context and context.get("last_selection"):
+        p = {
+            "selection": context.get("last_selection"),
+            "fixture": context.get("last_fixture"),
+            "category": context.get("last_category"),
+            "fixture_score": context.get("last_score"),
+            "odds_fractional": context.get("last_odds"),
+        }
+    if not p:
+        category = "ACCA" if topic_name == "football_accas" else None
+        p, _source = official_best_pick_for_assistant(target_date, category)
+    if not p:
+        return "\n".join([
+            f"{user}",
+            "",
+            "🧠 <b>Quick Explanation</b>",
+            "",
+            "I can’t explain a specific pick yet because I don’t have a cached or remembered selection for this conversation.",
+            "Once a card is posted, ask me again and I’ll break down the score, risk and reasoning.",
+        ])
+    score = pick_score(p)
+    cat = pick_category(p)
+    opener = choose_template("why", "default", seed=str(user)+pick_title(p))
+    reason_lines = []
+    if cat == "VALUE":
+        reason_lines = ["• Better price than the safer route.", "• Still stayed above the model threshold.", "• Risk/reward looked fair enough to publish."]
+    elif cat == "SAFE":
+        reason_lines = ["• Lower-risk route compared with the other options.", "• Stronger confidence profile.", "• Fewer conditions need to land."]
+    elif cat == "RISKY":
+        reason_lines = ["• Bigger return profile.", "• Higher variance, so stake should be smaller.", "• Published only because the score justified the risk."]
+    elif cat == "ACCA":
+        reason_lines = ["• Built from the strongest available legs.", "• Multiple outcomes need to land.", "• Best treated as a small-stake side play."]
+    else:
+        reason_lines = ["• Price and confidence aligned.", "• Market profile was strong enough.", "• It cleared the Black Book publication threshold."]
+    return "\n".join([
+        f"{user}",
+        "",
+        "🧠 <b>Why I Like It</b>",
+        "",
+        opener,
+        "",
+        f"<b>{bb_escape(str(p.get('selection') or 'Selection'))}</b>",
+        f"<i>{bb_escape(str(p.get('fixture') or ''))}</i>",
+        f"Odds: <b>{bb_escape(pick_odds_text(p))}</b>",
+        "",
+        "\n".join(reason_lines),
+        "",
+        "<b>My view:</b> it’s worth considering, but don’t treat any football bet as guaranteed.",
+        format_bbie_verdict(score, cat, "Published ✅"),
+    ])
+
+
+def build_memory_stake_view(from_user, context):
+    user = assistant_user_label(from_user)
+    score = int(context.get("last_score") or 0)
+    cat = str(context.get("last_category") or "SVR")
+    opener = choose_template("stake", "default", seed=str(user)+str(context.get("last_selection")))
+    if cat == "SAFE":
+        suggestion = "I’d be comfortable making this one of the larger parts of a small staking split."
+    elif cat == "VALUE":
+        suggestion = "I’d keep it as a main Value play, but not bigger than your Safe exposure."
+    elif cat == "RISKY" or cat == "ACCA":
+        suggestion = "I’d keep this smaller than singles because the variance is higher."
+    else:
+        suggestion = "I’d keep it sensible and avoid chasing bigger returns."
+    return "\n".join([
+        f"{user}",
+        "",
+        "💰 <b>Stake View</b>",
+        "",
+        opener,
+        "",
+        f"We’re talking about <b>{bb_escape(context.get('last_selection'))}</b>.",
+        f"Category: <b>{bb_escape(cat.title())}</b> | Confidence: <b>{score}/100</b>",
+        "",
+        f"<b>My view:</b> {suggestion}",
+        "",
+        "For a proper split, send something like <code>split £20 today</code>.",
+    ])
+
+
+def build_assistant_acca(from_user, target_date=None):
+    target_date = target_date or london_today()
+    user = assistant_user_label(from_user)
+    acca = get_cached_acca_card(target_date) if "get_cached_acca_card" in globals() else None
+    if acca and acca.get("message"):
+        return "\n".join([
+            f"{user}",
+            "",
+            "🎟️ <b>Acca View</b>",
+            "",
+            choose_template("acca", "default", seed=str(user)+str(target_date)),
+            "",
+            "There is an official cached acca card for this date.",
+            "📍 Full version is in ⚽ <b>Football Accas</b>.",
+            "",
+            "<b>My view:</b> playable as a small add-on, not the main stake.",
+            "",
+            "<i>Find The Edge.</i>",
+        ])
+    picks, _source = all_cached_or_ledger_picks(target_date)
+    acca_picks = [p for p in picks if pick_category(p) == "ACCA"]
+    if acca_picks:
+        p = max(acca_picks, key=pick_strength)
+        return "\n".join([
+            f"{user}",
+            "",
+            "🎟️ <b>Acca View</b>",
+            "",
+            choose_template("acca", "default", seed=str(user)+pick_title(p)),
+            "",
+            f"Main acca angle: <b>{bb_escape(str(p.get('selection') or 'Acca'))}</b>",
+            f"Odds: <b>{bb_escape(pick_odds_text(p))}</b>",
+            format_bbie_verdict(pick_score(p), "ACCA", "Published ✅"),
+        ])
+    return "\n".join([
+        f"{user}",
+        "",
+        "🎟️ <b>Acca View</b>",
+        "",
+        "I can’t see a cached acca for that date yet.",
+        "I wouldn’t force one until the official Daily Acca card is posted.",
+    ])
+
+
+def build_assistant_specials(from_user, target_date=None):
+    target_date = target_date or london_today()
+    user = assistant_user_label(from_user)
+    summary = cached_specials_summary_for_assistant(target_date)
+    if not summary or not summary.get("ready"):
+        return "\n".join([
+            f"{user}",
+            "",
+            "⭐ <b>Specials View</b>",
+            "",
+            "I can’t see a cached Specials combo yet.",
+            "Specials should come from the scheduled engine or admin-only refresh — I won’t scan from chat.",
+        ])
+    best = summary.get("best") or {}
+    return "\n".join([
+        f"{user}",
+        "",
+        "⭐ <b>Specials View</b>",
+        "",
+        choose_template("specials", "default", seed=str(user)+str(target_date)),
+        "",
+        format_special_for_assistant(best, "Best Specials Combo" if summary.get("kind") == "Combo" else "Best Special"),
+        "",
+        "<b>My view:</b> worth a small stake only if you’re comfortable with higher variance.",
+        "",
+        "<i>Find The Edge.</i>",
+    ])
+
+
+def is_followup_question(text):
+    t = normalise_ai_text(text)
+    short = t.strip()
+    followups = {"why", "why this", "explain", "explain it", "how", "how come", "thoughts", "what about that", "what about it", "stake more", "would you stake more", "should i stake more", "increase stake", "worth more"}
+    if short in followups:
+        return True
+    if len(short.split()) <= 5 and any(x in short for x in ["why", "explain", "stake more", "increase", "worth it"]):
+        return True
+    return False
+
+
+# Add more wording to the existing detector without disturbing commands.
+try:
+    ASSISTANT_INTENTS.setdefault("today_summary", []).extend([
+        ("what do you think", 18), ("thoughts", 16), ("view", 12), ("opinion", 12),
+        ("how do the bets look", 18), ("how does the card look", 18), ("today s card", 14),
+        ("todays card", 14), ("what are we thinking", 16), ("fancy today", 16),
+        ("do you like today", 16), ("worth a play", 12), ("playable", 10)
+    ])
+    ASSISTANT_INTENTS.setdefault("why_explain", []).extend([
+        ("why do you like", 18), ("talk me through", 18), ("break it down", 16),
+        ("is it good", 10), ("is this good", 12), ("what makes it good", 16)
+    ])
+except Exception:
+    pass
+
+
+def build_assistant_reply(text, message, from_user):
+    thread_id = message.get("message_thread_id")
+    topic_name = assistant_topic_name(thread_id)
+    target_date = assistant_detect_date(text)
+    intent, confidence, scores = assistant_detect_intent(text, topic_name)
+    chat_id = (message.get("chat") or {}).get("id")
+    user_id = (from_user or {}).get("id")
+    ctx = assistant_get_context(chat_id, user_id)
+    tnorm = normalise_ai_text(text)
+
+    # Follow-up memory routing.
+    if is_followup_question(text) and ctx:
+        if any(x in tnorm for x in ["stake", "increase", "more"]):
+            reply = build_memory_stake_view(from_user, ctx)
+            assistant_set_context(chat_id, user_id, {"last_intent": "stake_followup", **ctx})
+            return reply
+        reply = build_assistant_pick_explain(from_user, topic_name, target_date, context=ctx)
+        assistant_set_context(chat_id, user_id, {"last_intent": "why_explain", **ctx})
+        return reply
+
+    debug = f"\n\n<i>AI Debug: {intent} ({confidence}) | topic={topic_name}</i>" if AI_DEBUG_MODE and is_admin_user(user_id) else ""
+
+    selected_pick = None
+    if intent == "challenge_choice":
+        reply = build_challenge_choice_message(from_user, challenge_choice_requested(text), target_date)
+    elif intent == "my_record":
+        reply = build_myrecord_message(from_user)
+    elif intent == "leaderboard":
+        reply = build_leaderboard_message()
+    elif intent == "challenge_menu":
+        reply = build_challenge_menu_message(target_date)
+    elif intent == "safe_vs_risky":
+        reply = build_assistant_safe_vs_risky(from_user, target_date)
+        selected_pick, _ = official_best_pick_for_assistant(target_date)
+    elif intent == "responsible_gambling":
+        reply = build_assistant_responsible(from_user)
+    elif intent == "bet_builder":
+        reply = build_assistant_stake_from_text(from_user, text)
+        selected_pick, _ = official_best_pick_for_assistant(target_date)
+    elif intent == "best_bet":
+        reply = build_assistant_best_bet(from_user, target_date)
+        selected_pick, _ = official_best_pick_for_assistant(target_date)
+    elif intent == "value_pick":
+        reply = build_assistant_best_bet(from_user, target_date, "VALUE")
+        selected_pick, _ = official_best_pick_for_assistant(target_date, "VALUE")
+    elif intent == "risky_pick":
+        reply = build_assistant_best_bet(from_user, target_date, "RISKY")
+        selected_pick, _ = official_best_pick_for_assistant(target_date, "RISKY")
+    elif intent == "performance":
+        reply = build_assistant_performance(from_user, "record")
+    elif intent == "open_bets":
+        reply = build_assistant_performance(from_user, "open")
+    elif intent == "specials" or topic_name == "specials":
+        reply = build_assistant_specials(from_user, target_date)
+    elif intent == "acca" or topic_name == "football_accas":
+        reply = build_assistant_acca(from_user, target_date)
+    elif intent == "why_explain" or topic_name == "football_svr":
+        reply = build_assistant_pick_explain(from_user, topic_name, target_date, context=ctx)
+        selected_pick, _ = official_best_pick_for_assistant(target_date)
+    else:
+        reply = build_assistant_today_summary(from_user, target_date)
+        selected_pick, _ = official_best_pick_for_assistant(target_date)
+
+    mem_payload = memory_payload_from_pick(selected_pick, intent=intent, target_date=target_date)
+    mem_payload.update({"topic": topic_name})
+    assistant_set_context(chat_id, user_id, mem_payload)
+    return reply + debug
+
+
+try:
+    LATEST_CHANGES.insert(0, "v5.4.0 Conversation Memory: assistant now stores short per-user context for follow-ups like why/stake more, and uses analyst-style varied replies grounded in cached picks.")
+except Exception:
+    pass
+
+
+
 if __name__ == "__main__":
     start_internal_scheduler()
     port = int(os.environ.get("PORT", "10000"))
