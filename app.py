@@ -24,7 +24,7 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v5.3.2"
+VERSION = "THE BLACK BOOK v6.0.1"
 LATEST_CHANGES = [
     "v5.3.1 Specials Combo Engine added: /findspecials now builds 2-leg and 3-leg alternative-market combinations with clear scoring reasons, and /specials posts qualifying Specials to the Specials topic.",
     "v5.3.0 Odds API integration now follows the official v4 event flow: events -> event markets -> event odds for Specials diagnostics and posting.",
@@ -7391,7 +7391,7 @@ except Exception as exc:
 # an explicit admin force refresh is used.
 # ============================================================
 
-VERSION = "THE BLACK BOOK v5.3.2"
+VERSION = "THE BLACK BOOK v6.0.1"
 
 try:
     LATEST_CHANGES.insert(0, "v5.3.2 Cache Optimisation: central API tracker, fixture cache, event cache, event odds cache, specials cache and /apiusage diagnostics added to reduce scan credit waste.")
@@ -10737,6 +10737,374 @@ try:
     LATEST_CHANGES.insert(0, "v6.0.0 Specials: scheduler posts one official Specials combo per day from cache only before the first eligible future kick-off.")
 except Exception:
     pass
+
+
+# =========================
+# THE BLACK BOOK v6.0.1
+# Poll close-at-kickoff + verdict capture
+# =========================
+
+POLL_CLOSE_CHECK_MINUTES = int(os.environ.get("POLL_CLOSE_CHECK_MINUTES", "5") or 5)
+POLL_CLOSE_GRACE_SECONDS = int(os.environ.get("POLL_CLOSE_GRACE_SECONDS", "0") or 0)
+
+
+def _bb601_parse_iso_datetime(value):
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except Exception:
+        return None
+
+
+def _bb601_kickoff_from_scored(scored):
+    try:
+        event = ((scored or {}).get("event") or {})
+        return parse_event_datetime(event.get("commence_time"))
+    except Exception:
+        return None
+
+
+def _bb601_earliest_kickoff_for_date(target_date=None, sport_keys=None):
+    """Return earliest cached fixture kickoff for the date. Cache-only; never calls Odds API."""
+    target_date = target_date or london_today()
+    try:
+        events, errors, source = get_events_for_date(target_date, sport_keys or FOOTBALL_SPORT_KEYS, allow_refresh=False)
+    except TypeError:
+        events, errors = read_football_cache(target_date, sport_keys or FOOTBALL_SPORT_KEYS)
+        source = "football_cache"
+    except Exception:
+        events, source = [], "cache_error"
+
+    kickoffs = []
+    for ev in events or []:
+        dt = parse_event_datetime(ev.get("commence_time"))
+        if dt:
+            kickoffs.append(dt)
+    return min(kickoffs) if kickoffs else None
+
+
+def _bb601_extract_poll_result(response):
+    try:
+        result = (response.json().get("result") or {})
+        poll = result.get("poll") or {}
+        return {
+            "message_id": result.get("message_id"),
+            "poll_id": poll.get("id"),
+            "poll": poll,
+        }
+    except Exception:
+        return {"message_id": None, "poll_id": None, "poll": {}}
+
+
+def _bb601_poll_votes_from_poll(poll):
+    rows = []
+    total = 0
+    try:
+        for opt in (poll or {}).get("options", []) or []:
+            count = int(opt.get("voter_count") or 0)
+            total += count
+            rows.append({
+                "text": str(opt.get("text") or ""),
+                "voter_count": count,
+            })
+    except Exception:
+        pass
+    for row in rows:
+        row["percentage"] = round((row.get("voter_count", 0) / total) * 100, 1) if total else 0.0
+    return {"total_votes": total, "options": rows}
+
+
+# Override v5.x poll memory so every official poll can be closed later.
+def remember_challenge_poll(
+    poll_id,
+    target_date=None,
+    source="svr_scan",
+    fixture_key=None,
+    fixture=None,
+    options=None,
+    option_categories=None,
+    bot_pick_category=None,
+    chat_id=None,
+    message_id=None,
+    thread_id=None,
+    kickoff=None,
+    close_at=None,
+    bet_type=None,
+):
+    if not poll_id:
+        return
+    target_date = target_date or london_today()
+    state = load_challenge_state()
+    polls = state.setdefault("polls", {})
+    close_dt = close_at or kickoff
+    if isinstance(close_dt, datetime):
+        close_iso = close_dt.astimezone(timezone.utc).isoformat()
+    else:
+        close_iso = str(close_dt or "")
+
+    polls[str(poll_id)] = {
+        "date": target_date.isoformat(),
+        "source": source,
+        "fixture_key": str(fixture_key or "daily"),
+        "fixture": fixture or "",
+        "options": options or CHALLENGE_POLL_OPTIONS,
+        "option_categories": option_categories or ["SAFE", "VALUE", "RISKY", "NO BET"],
+        "bot_pick_category": str(bot_pick_category or "").upper(),
+        "created_at": now_utc().isoformat(),
+        "chat_id": str(chat_id or FOOTBALL_CHAT_ID),
+        "message_id": message_id,
+        "thread_id": thread_id,
+        "kickoff": close_iso,
+        "close_at": close_iso,
+        "poll_closed": False,
+        "closed_at": "",
+        "bet_type": bet_type or source,
+        "final_votes": {},
+    }
+    save_challenge_state(state)
+
+
+def stop_telegram_poll(chat_id, message_id):
+    payload = {"chat_id": chat_id, "message_id": int(message_id)}
+    return requests.post(api_url("stopPoll"), json=payload, timeout=20)
+
+
+def close_due_community_polls():
+    """Close official community polls at kick-off and store final vote percentages."""
+    state = load_challenge_state()
+    polls = state.setdefault("polls", {})
+    now = now_utc() - timedelta(seconds=POLL_CLOSE_GRACE_SECONDS)
+    checked = closed = skipped = 0
+    errors = []
+
+    for poll_id, meta in list(polls.items()):
+        if meta.get("poll_closed"):
+            continue
+        close_at = _bb601_parse_iso_datetime(meta.get("close_at") or meta.get("kickoff"))
+        if not close_at:
+            skipped += 1
+            continue
+        if now < close_at:
+            continue
+        checked += 1
+        chat_id = meta.get("chat_id") or FOOTBALL_CHAT_ID
+        message_id = meta.get("message_id")
+        if not message_id:
+            skipped += 1
+            meta["poll_closed"] = True
+            meta["closed_at"] = now_utc().isoformat()
+            meta["close_error"] = "missing poll message_id"
+            continue
+        try:
+            response = stop_telegram_poll(chat_id, message_id)
+            if getattr(response, "status_code", 500) == 200:
+                poll = response.json().get("result") or {}
+                meta["poll_closed"] = True
+                meta["closed_at"] = now_utc().isoformat()
+                meta["final_votes"] = _bb601_poll_votes_from_poll(poll)
+                closed += 1
+            else:
+                errors.append(clean_api_error(getattr(response, "text", "stopPoll failed")))
+        except Exception as exc:
+            errors.append(clean_api_error(exc))
+
+    save_challenge_state(state)
+    return {"ok": True, "checked": checked, "closed": closed, "skipped": skipped, "errors": errors[:5]}
+
+
+def build_poll_status_message():
+    state = load_challenge_state()
+    polls = state.get("polls", {}) if isinstance(state.get("polls", {}), dict) else {}
+    open_polls = [p for p in polls.values() if not p.get("poll_closed")]
+    closed_today = [p for p in polls.values() if p.get("poll_closed") and str(p.get("date")) == london_today().isoformat()]
+    lines = [
+        "🗳️ <b>THE BLACK BOOK POLLS</b>",
+        "",
+        f"Open polls: <b>{len(open_polls)}</b>",
+        f"Closed today: <b>{len(closed_today)}</b>",
+        "",
+    ]
+    if open_polls:
+        lines.append("<b>Open</b>")
+        for meta in open_polls[-8:]:
+            close_at = _bb601_parse_iso_datetime(meta.get("close_at"))
+            close_txt = close_at.astimezone(ZoneInfo("Europe/London")).strftime("%H:%M") if close_at else "unknown"
+            lines.append(f"• {meta.get('fixture') or meta.get('source')} — closes {close_txt} UK")
+    else:
+        lines.append("No open polls.")
+    return "\n".join(lines)
+
+
+# Override SVR poll publisher so it stores message_id and closes at the fixture kick-off.
+def send_fixture_challenge_poll(scored, target_date=None, route_name="football_svr", reply_to_message_id=None):
+    target_date = target_date or london_today()
+    fixture = fixture_name_for_scored_setup(scored)
+    kickoff_dt = _bb601_kickoff_from_scored(scored)
+    kickoff = kickoff_text(((scored or {}).get("event") or {}).get("commence_time"))
+    bot_pick_category = bot_pick_category_from_scored(scored)
+
+    category_rows = [
+        ("SAFE", "🟢", selection_for_category_from_scored(scored, "safe")),
+        ("VALUE", "🟡", selection_for_category_from_scored(scored, "value")),
+        ("RISKY", "🔴", selection_for_category_from_scored(scored, "risky")),
+    ]
+    options = []
+    option_categories = []
+    for category, emoji, selection in category_rows:
+        if not selection:
+            continue
+        star = " ⭐" if category == bot_pick_category else ""
+        options.append(f"{emoji} {category}{star} — {selection}")
+        option_categories.append(category)
+    options.append("⚪ NO BET")
+    option_categories.append("NO BET")
+
+    question = f"📊 Community Verdict — {fixture}\n🕒 {kickoff}\nWhich official route are YOU backing?"
+    thread_id = route_topic(route_name)
+    response = send_telegram_poll(
+        FOOTBALL_CHAT_ID,
+        question,
+        options,
+        thread_id=thread_id,
+        is_anonymous=False,
+        reply_to_message_id=reply_to_message_id,
+    )
+    try:
+        if getattr(response, "status_code", 500) == 200:
+            info = _bb601_extract_poll_result(response)
+            remember_challenge_poll(
+                info.get("poll_id"),
+                target_date,
+                source=route_name,
+                fixture_key=fixture_key_for_scored_setup(scored),
+                fixture=fixture,
+                options=options,
+                option_categories=option_categories,
+                bot_pick_category=bot_pick_category,
+                chat_id=FOOTBALL_CHAT_ID,
+                message_id=info.get("message_id"),
+                thread_id=thread_id,
+                kickoff=kickoff_dt,
+                close_at=kickoff_dt,
+                bet_type="SVR",
+            )
+    except Exception:
+        pass
+    return response
+
+
+# Override Acca poll publisher so it closes at the earliest kick-off for the acca day.
+def send_acca_challenge_poll(target_date=None, reply_to_message_id=None, message_text=""):
+    sections = daily_acca_card_has_sections(message_text)
+    if not sections:
+        sections = ["SAFE ACCA", "VALUE ACCA", "RISKY ACCA"]
+
+    options = []
+    option_categories = []
+    for section in sections:
+        if section == "SAFE ACCA":
+            options.append("🟢 Safe Acca")
+            option_categories.append("SAFE_ACCA")
+        elif section == "VALUE ACCA":
+            options.append("🟡 Value Acca")
+            option_categories.append("VALUE_ACCA")
+        elif section == "RISKY ACCA":
+            options.append("🔴 Risky Acca")
+            option_categories.append("RISKY_ACCA")
+    options.append("👀 Watching only")
+    option_categories.append("WATCHING")
+
+    target_date = target_date or london_today()
+    close_dt = _bb601_earliest_kickoff_for_date(target_date, FOOTBALL_SPORT_KEYS)
+    question = f"🎟️ Acca Verdict — {scan_date_label(target_date)}: what are you backing?"
+    response = send_telegram_poll(
+        FOOTBALL_CHAT_ID,
+        question,
+        options,
+        thread_id=FOOTBALL_ACCAS_TOPIC_ID,
+        is_anonymous=False,
+        reply_to_message_id=reply_to_message_id,
+    )
+    try:
+        if getattr(response, "status_code", 500) == 200:
+            info = _bb601_extract_poll_result(response)
+            remember_challenge_poll(
+                info.get("poll_id"),
+                target_date,
+                source="football_accas",
+                fixture_key=f"acca|{_bb532f_date_key(target_date)}",
+                fixture=f"Daily Accas {scan_date_label(target_date)}",
+                options=options,
+                option_categories=option_categories,
+                bot_pick_category=option_categories[0] if option_categories else None,
+                chat_id=FOOTBALL_CHAT_ID,
+                message_id=info.get("message_id"),
+                thread_id=FOOTBALL_ACCAS_TOPIC_ID,
+                kickoff=close_dt,
+                close_at=close_dt,
+                bet_type="ACCA",
+            )
+    except Exception:
+        pass
+    return response
+
+
+# Results cards can now include community verdict evidence if available.
+def community_verdict_for_fixture(fixture_key=None, source_prefix=None):
+    state = load_challenge_state()
+    polls = state.get("polls", {}) if isinstance(state.get("polls", {}), dict) else {}
+    candidates = []
+    for meta in polls.values():
+        if fixture_key and str(meta.get("fixture_key")) != str(fixture_key):
+            continue
+        if source_prefix and not str(meta.get("source", "")).startswith(str(source_prefix)):
+            continue
+        votes = meta.get("final_votes") or {}
+        if votes.get("total_votes"):
+            candidates.append(meta)
+    if not candidates:
+        return ""
+    meta = sorted(candidates, key=lambda x: str(x.get("closed_at") or x.get("created_at") or ""), reverse=True)[0]
+    votes = meta.get("final_votes") or {}
+    options = votes.get("options") or []
+    if not options:
+        return ""
+    top = max(options, key=lambda r: r.get("voter_count", 0))
+    return f"🗳️ Community Verdict: <b>{top.get('text')}</b> — <b>{top.get('percentage', 0)}%</b> ({votes.get('total_votes', 0)} votes)"
+
+
+_v601_previous_run_scheduler_tick = run_scheduler_tick
+
+def run_scheduler_tick():
+    """v6.0.1 scheduler: existing v6.0 tasks + poll closure at kick-off."""
+    base = _v601_previous_run_scheduler_tick()
+    if not AUTO_SCHEDULER_ENABLED:
+        return base
+    try:
+        poll_result = close_due_community_polls()
+    except Exception as exc:
+        poll_result = {"ok": False, "error": clean_api_error(exc), "task": "poll_close"}
+    try:
+        if isinstance(base, dict):
+            ran = base.setdefault("ran", [])
+            ran.append({"task": "poll_close", **poll_result})
+            base["version"] = VERSION
+            return base
+    except Exception:
+        pass
+    return {"ok": True, "ran": [{"task": "poll_close", **poll_result}], "version": VERSION}
+
+
+try:
+    LATEST_CHANGES.insert(0, "v6.0.1 Poll Lock: SVR and Acca polls now store Telegram message IDs, close automatically at kick-off, and preserve final community vote percentages for later result cards.")
+except Exception:
+    pass
+
 
 
 if __name__ == "__main__":
