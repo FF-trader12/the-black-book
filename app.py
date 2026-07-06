@@ -24,8 +24,11 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v5.0.1"
+VERSION = "THE BLACK BOOK v5.1.0"
 LATEST_CHANGES = [
+    "v5.1.0 Specials foundation added with Specials topic routing, premium Specials card template, admin test command, testing-only version updates and cleaner member-facing Performance outputs.",
+    "v5.1.0 Internal BB ledger IDs are now hidden from member-facing Open Bets and History, while remaining available in admin/ledger tools.",
+    "v5.1.0 Specials topic added as an official read-only channel for future BBIE Specials, Player Specials, Market Specials and Tournament Specials.",
     "v5.0.8 Community Verdict polls now only show routes that were actually printed on the SVR card; hidden duplicate Risky/Value routes are no longer offered.",
     "v5.0.7 Community Verdict polls now only show categories that actually exist for that fixture and highlight the Bot Pick.",
     "v5.0.6 Challenge polls are now fixture-specific, one poll is posted per SVR card, and restricted-topic moderation answers assistant questions then deletes the member message.",
@@ -63,6 +66,7 @@ FOOTBALL_RESULTS_TOPIC_ID = int(os.environ.get("FOOTBALL_RESULTS_TOPIC_ID", "241
 # v4.1 topic aliases
 PERFORMANCE_TOPIC_ID = int(os.environ.get("PERFORMANCE_TOPIC_ID", str(FOOTBALL_RESULTS_TOPIC_ID)) or FOOTBALL_RESULTS_TOPIC_ID)
 BET_BUILDER_TOPIC_ID = int(os.environ.get("BET_BUILDER_TOPIC_ID", "629") or 629)
+SPECIALS_TOPIC_ID = int(os.environ.get("SPECIALS_TOPIC_ID", "766") or 766)
 TESTING_TOPIC_ID_RAW = os.environ.get("TESTING_TOPIC_ID", "").strip()
 TESTING_TOPIC_ID = int(TESTING_TOPIC_ID_RAW) if TESTING_TOPIC_ID_RAW.isdigit() else None
 CHAT_REDIRECT_COOLDOWN_SECONDS = int(os.environ.get("CHAT_REDIRECT_COOLDOWN_SECONDS", "600") or 600)
@@ -167,8 +171,8 @@ def is_general_chat_target(chat_id, thread_id):
     # In a Telegram forum supergroup, messages without a topic/thread ID are General.
     # The Black Book v4.0.1 never posts there.
     return str(chat_id) == str(FOOTBALL_CHAT_ID) and thread_id is None
-def send_telegram_message(chat_id, text: str, thread_id=None):
-    if is_general_chat_target(chat_id, thread_id):
+def send_telegram_message(chat_id, text: str, thread_id=None, allow_general=False):
+    if is_general_chat_target(chat_id, thread_id) and not allow_general:
         return BlockedTelegramResponse()
 
     payload = {
@@ -1938,6 +1942,7 @@ def build_settings_message():
         f"Football SVR Topic: <b>{FOOTBALL_SVR_TOPIC_ID}</b>\n"
         f"Football Accas Topic: <b>{FOOTBALL_ACCAS_TOPIC_ID}</b>\n"
         f"Football Results Topic: <b>{FOOTBALL_RESULTS_TOPIC_ID}</b>\n"
+        f"Specials Topic: <b>{SPECIALS_TOPIC_ID}</b>\n"
     )
 
 
@@ -2757,14 +2762,15 @@ def build_version_update_message():
     )
 
 def send_version_update_once(force=False):
+    # v5.1: version updates are admin/testing updates by default.
+    # Public member release notes can be added later as a separate command if needed.
+    response = send_to_testing(build_version_update_message())
     state = read_json_file(RELEASE_NOTES_FILE, {})
-    if not force and state.get("last_version_update") == VERSION:
-        return {"ok": True, "sent": False, "reason": "already_sent", "version": VERSION}
-    send_to_members_chat(build_version_update_message())
     state["last_version_update"] = VERSION
     state["last_version_update_at"] = now_utc().isoformat()
+    state["last_version_update_destination"] = "testing"
     write_json_file(RELEASE_NOTES_FILE, state)
-    return {"ok": True, "sent": True, "version": VERSION}
+    return {"ok": getattr(response, "status_code", 500) == 200, "sent": True, "version": VERSION, "destination": "testing"}
 
 
 def safe_run_task(task_name, func):
@@ -3248,9 +3254,8 @@ def telegram_webhook():
         if lower_text.startswith("/start"):
             tg_response = send_telegram_message(chat_id, build_start_message(), thread_id=thread_id)
         elif lower_text.startswith("/versionupdate"):
-            result = send_version_update_once(force=False)
-            status = "sent to Members Chat" if result.get("sent") else "already sent"
-            tg_response = send_telegram_message(chat_id, f"📢 Version update {status}.", thread_id=thread_id)
+            result = send_version_update_once(force=True)
+            tg_response = send_telegram_message(chat_id, "📢 Version update posted in Testing Channel.", thread_id=thread_id, allow_general=True)
         elif lower_text.startswith("/version"):
             reply = (
                 "📚 <b>THE BLACK BOOK</b>\n\n"
@@ -3884,6 +3889,7 @@ def topic_routes():
         "football_accas": FOOTBALL_ACCAS_TOPIC_ID,
         "performance": PERFORMANCE_TOPIC_ID,
         "bet_builder": BET_BUILDER_TOPIC_ID,
+        "specials": SPECIALS_TOPIC_ID,
         "testing": TESTING_TOPIC_ID,
     }
 
@@ -3893,7 +3899,7 @@ def route_topic(name):
 
 
 def send_to_route(route_name, text):
-    return send_telegram_message(FOOTBALL_CHAT_ID, text, thread_id=route_topic(route_name))
+    return send_telegram_message(FOOTBALL_CHAT_ID, text, thread_id=route_topic(route_name), allow_general=(route_name == "testing"))
 
 
 def send_to_testing(text):
@@ -3906,6 +3912,10 @@ def send_to_performance_topic(text):
 
 def send_to_bet_builder_topic(text):
     return send_to_route("bet_builder", text)
+
+
+def send_to_specials_topic(text):
+    return send_to_route("specials", text)
 
 
 def delete_telegram_message(chat_id, message_id):
@@ -3944,7 +3954,7 @@ def allowed_member_topic_ids():
 
 
 def restricted_topic_ids():
-    return {FOOTBALL_SVR_TOPIC_ID, FOOTBALL_ACCAS_TOPIC_ID}
+    return {FOOTBALL_SVR_TOPIC_ID, FOOTBALL_ACCAS_TOPIC_ID, SPECIALS_TOPIC_ID}
 
 
 def is_restricted_member_topic(thread_id):
@@ -4122,15 +4132,28 @@ def build_record_message():
     ])
 
 
+def member_pick_lines(p):
+    category = str(p.get("category") or "").upper()
+    icon = "🟢" if category == "SAFE" else "🟡" if category == "VALUE" else "🔴" if category == "RISKY" else "🎯"
+    status = str(p.get("status") or "pending").upper()
+    status_icon = "⏳" if status == "PENDING" else "✅" if status == "WON" else "❌" if status == "LOST" else "⚪"
+    return (
+        f"<b>{p.get('fixture')}</b>\n"
+        f"🎯 {p.get('selection')}\n"
+        f"{icon} {category.title()} | {p.get('odds_fractional')} | {status_icon} {status.title()}\n"
+        f"🕒 {kickoff_text(p.get('kickoff_time'))}"
+    )
+
+
 def build_openbets_message():
     picks = [p for p in load_ledger_state().get("picks", []) if p.get("status") == "pending"]
-    lines = ["📖 <b>THE BLACK BOOK OPEN BETS</b>", ""]
+    lines = ["📖 <b>THE BLACK BOOK OPEN BETS</b>", "", "Current official selections still pending:", ""]
     if not picks:
         lines.append("No pending official picks logged.")
     for p in picks[-20:]:
-        lines.append(f"<b>{p.get('pick_id')}</b> — {p.get('fixture')}\n🎯 {p.get('selection')} | {p.get('category')} | {p.get('odds_fractional')}\n🕒 {kickoff_text(p.get('kickoff_time'))}\n")
-    return "\n".join(lines)
-
+        lines.append(member_pick_lines(p))
+        lines.append("")
+    return "\n".join(lines).strip()
 
 def build_history_message():
     picks = load_ledger_state().get("picks", [])[-20:]
@@ -4138,9 +4161,9 @@ def build_history_message():
     if not picks:
         lines.append("No official picks logged yet.")
     for p in picks:
-        lines.append(f"<b>{p.get('pick_id')}</b> — {p.get('status', 'pending').upper()}\n{p.get('fixture')}\n🎯 {p.get('selection')} | {p.get('odds_fractional')} | {p.get('category')}\n")
-    return "\n".join(lines)
-
+        lines.append(member_pick_lines(p))
+        lines.append("")
+    return "\n".join(lines).strip()
 
 def build_results_message(target_date=None):
     target_date = target_date or london_today()
@@ -4790,14 +4813,14 @@ def build_helpadmin_message():
     return "\n".join([
         "👑 <b>THE BLACK BOOK ADMIN</b>", "",
         "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
-        "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
+        "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
         "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/settle BB-YYYYMMDD-001 won", "/resultcheck", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
     ])
 
 
 def build_help_message():
     return "\n".join([
-        "📚 <b>THE BLACK BOOK HELP</b>", "", "<b>Members</b>", "/record", "/results", "/openbets", "/history", "/monthly", "/stake 20 football today", "/challenge safe", "/myrecord", "/leaderboard", "", "<b>Football</b>", "/scanfootball tomorrow", "/previewfootball tomorrow", "/dailyacca tomorrow", "/showallfootball tomorrow", "", "<i>Official picks post in Football SVR. Accas post in Football Accas.</i>",
+        "📚 <b>THE BLACK BOOK HELP</b>", "", "<b>Members</b>", "/record", "/results", "/openbets", "/history", "/monthly", "/stake 20 football today", "/challenge safe", "/myrecord", "/leaderboard", "", "<b>Specials</b>", "Ask: any specials today?", "", "<b>Football</b>", "/scanfootball tomorrow", "/previewfootball tomorrow", "/dailyacca tomorrow", "/showallfootball tomorrow", "", "<i>Official picks post in Football SVR. Accas post in Football Accas.</i>",
     ])
 
 
@@ -4821,6 +4844,40 @@ def build_member_scan_summary(result, target_date=None, league_key=None, destina
 
 def build_member_acca_summary(target_date=None, destination="Football Accas"):
     return "\n".join(["📚 <b>THE BLACK BOOK</b>", "", "Daily Accas Updated", "━━━━━━━━━━━━━━", f"📅 Date: <b>{scan_date_label(target_date or london_today())}</b>", "", f"Accas have been posted in ⚽ <b>{destination}</b>.", "Please check the Accas channel.", "", "Find The Edge."])
+
+
+def build_specials_test_message():
+    return "\n".join([
+        "⭐ <b>THE BLACK BOOK SPECIAL</b>",
+        "━━━━━━━━━━━━━━",
+        "",
+        "💎 <b>BBIE SPECIAL FOUNDATION</b>",
+        "",
+        "This channel is now ready for:",
+        "• 🏆 Tournament Specials",
+        "• 👤 Player Specials",
+        "• 📈 Market Specials",
+        "• 🎯 Value Specials",
+        "• 💎 Premium BBIE Specials",
+        "",
+        "Specials are separate from daily SVR and will only be posted when an opportunity deserves its own card.",
+        "",
+        "📚 The Black Book",
+        "Find The Edge.",
+    ])
+
+
+def build_member_specials_summary():
+    return "\n".join([
+        "📚 <b>THE BLACK BOOK</b>",
+        "",
+        "⭐ Specials Updated",
+        "━━━━━━━━━━━━━━",
+        "",
+        "A Specials test card has been posted in ⭐ <b>Specials</b>.",
+        "",
+        "Find The Edge.",
+    ])
 
 
 def parse_stake_command(args_text):
@@ -5604,7 +5661,7 @@ def telegram_webhook_v41():
         lower_text = text.lower()
         command = text.split()[0]
         args_text = text[len(command):].strip()
-        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures", "/settle", "/resultcheck", "/testmorning", "/testpreview", "/testaccas", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
+        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures", "/settle", "/resultcheck", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
         if lower_text.startswith(admin_prefixes) and not is_admin_user(from_user_id):
             return jsonify({"ok": True, "ignored": "admin_only"}), 200
         tg_response = None
@@ -5613,8 +5670,8 @@ def telegram_webhook_v41():
         elif lower_text.startswith("/start") or lower_text.startswith("/help"):
             tg_response = send_telegram_message(chat_id, build_help_message(), thread_id=thread_id)
         elif lower_text.startswith("/versionupdate"):
-            result = send_version_update_once(force=False)
-            tg_response = send_admin_reply(f"📢 Version update {'sent to Members Chat' if result.get('sent') else 'already sent'}.")
+            result = send_version_update_once(force=True)
+            tg_response = send_admin_reply("📢 Version update posted in Testing Channel.")
         elif lower_text.startswith("/version"):
             tg_response = send_telegram_message(chat_id, "📚 <b>THE BLACK BOOK</b>\n\n" + f"Version: <b>{VERSION}</b>\n\n" + "✅ <b>Latest Changes</b>\n" + latest_changes_text(), thread_id=thread_id)
         elif lower_text.startswith("/record") or lower_text.startswith("/stats"):
@@ -5624,7 +5681,8 @@ def telegram_webhook_v41():
         elif lower_text.startswith("/history"):
             tg_response = send_to_performance_topic(build_history_message())
         elif lower_text.startswith("/results"):
-            tg_response = send_to_performance_topic(build_results_message())
+            target_date, _ = parse_scan_date(args_text)
+            tg_response = send_to_performance_topic(build_results_message(target_date))
         elif lower_text.startswith("/monthly"):
             tg_response = send_to_performance_topic(build_monthly_message())
         elif lower_text.startswith("/weekly"):
@@ -5655,6 +5713,9 @@ def telegram_webhook_v41():
             reply = build_daily_acca_message(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
             send_to_football_accas_topic(reply)
             tg_response = send_admin_reply("🎟 Test accas posted to Football Accas.")
+        elif lower_text.startswith("/testspecials") or lower_text.startswith("/specialstest"):
+            send_to_specials_topic(build_specials_test_message())
+            tg_response = send_admin_reply("⭐ Test Special posted to Specials.")
         elif lower_text.startswith("/testfinalcall") or lower_text.startswith("/testbetsclosed") or lower_text.startswith("/alerts"):
             result = run_stored_fixture_alerts(); tg_response = send_admin_reply(f"🚨 Alerts checked. Final Call: {result.get('final_call_sent', 0)} | Bets Closed: {result.get('bets_closed_sent', 0)} | Checked: {result.get('checked', 0)}")
         elif lower_text.startswith("/schedulerstatus") or lower_text.startswith("/storage"):
