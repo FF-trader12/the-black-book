@@ -26,6 +26,7 @@ ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
 VERSION = "THE BLACK BOOK v5.0.1"
 LATEST_CHANGES = [
+    "v5.0.7 Community Verdict polls now only show categories that actually exist for that fixture and highlight the Bot Pick.",
     "v5.0.6 Challenge polls are now fixture-specific, one poll is posted per SVR card, and restricted-topic moderation answers assistant questions then deletes the member message.",
     "v5.0.1 AI Assistant Fix: bot mention detection now supports @the_blackbookbot, @theblackbookbot and custom aliases.",
     "v5.0 AI Assistant: natural language intent engine, topic-aware replies and conversational Bet Builder added.",
@@ -4502,12 +4503,36 @@ def send_telegram_poll(chat_id, question, options, thread_id=None, is_anonymous=
     return requests.post(api_url("sendPoll"), json=payload, timeout=20)
 
 
-def challenge_category_from_poll_option(option_id):
+def challenge_category_from_poll_option(option_id, option_categories=None, option_text=None):
+    # v5.0.7: fixture-specific polls can have dynamic options, e.g. no RISKY
+    # option if that fixture did not actually post a risky selection. Prefer the
+    # stored option_categories list, then fall back to parsing the visible option.
+    if option_id is None:
+        return None
+
+    try:
+        idx = int(option_id)
+    except Exception:
+        return None
+
+    if option_categories and 0 <= idx < len(option_categories):
+        return str(option_categories[idx]).upper()
+
+    text = str(option_text or "").upper()
+    if "SAFE" in text:
+        return "SAFE"
+    if "VALUE" in text:
+        return "VALUE"
+    if "RISKY" in text:
+        return "RISKY"
+    if "NO BET" in text or "SKIP" in text or "SITTING" in text:
+        return "NO BET"
+
     mapping = {0: "SAFE", 1: "VALUE", 2: "RISKY", 3: "NO BET"}
-    return mapping.get(int(option_id)) if option_id is not None else None
+    return mapping.get(idx)
 
 
-def remember_challenge_poll(poll_id, target_date=None, source="svr_scan", fixture_key=None, fixture=None, options=None):
+def remember_challenge_poll(poll_id, target_date=None, source="svr_scan", fixture_key=None, fixture=None, options=None, option_categories=None, bot_pick_category=None):
     if not poll_id:
         return
     target_date = target_date or london_today()
@@ -4519,6 +4544,8 @@ def remember_challenge_poll(poll_id, target_date=None, source="svr_scan", fixtur
         "fixture_key": str(fixture_key or "daily"),
         "fixture": fixture or "",
         "options": options or CHALLENGE_POLL_OPTIONS,
+        "option_categories": option_categories or ["SAFE", "VALUE", "RISKY", "NO BET"],
+        "bot_pick_category": str(bot_pick_category or "").upper(),
         "created_at": now_utc().isoformat(),
     }
     save_challenge_state(state)
@@ -4538,24 +4565,48 @@ def selection_for_category_from_scored(scored, category):
     setup = (scored or {}).get("setup", {})
     combo = setup.get(str(category or "").lower())
     if not combo:
-        return "Not posted"
+        return None
     return compact_legs(combo.get("leg_names", [])) or "Available"
+
+
+def bot_pick_category_from_scored(scored):
+    try:
+        pick = choose_bot_pick((scored or {}).get("setup", {}) or {})
+        key = str((pick or {}).get("key") or "").upper()
+        if key in {"SAFE", "VALUE", "RISKY"}:
+            return key
+    except Exception:
+        pass
+    return ""
 
 
 def send_fixture_challenge_poll(scored, target_date=None, route_name="football_svr", reply_to_message_id=None):
     target_date = target_date or london_today()
     fixture = fixture_name_for_scored_setup(scored)
     kickoff = kickoff_text(((scored or {}).get("event") or {}).get("commence_time"))
-    safe_sel = selection_for_category_from_scored(scored, "safe")
-    value_sel = selection_for_category_from_scored(scored, "value")
-    risky_sel = selection_for_category_from_scored(scored, "risky")
-    options = [
-        f"🟢 SAFE — {safe_sel}",
-        f"🟡 VALUE — {value_sel}",
-        f"🔴 RISKY — {risky_sel}",
-        "⚪ NO BET",
+    bot_pick_category = bot_pick_category_from_scored(scored)
+
+    # Only show official routes that actually exist on this SVR card.
+    # If no RISKY setup was posted, the poll must not offer RISKY.
+    category_rows = [
+        ("SAFE", "🟢", selection_for_category_from_scored(scored, "safe")),
+        ("VALUE", "🟡", selection_for_category_from_scored(scored, "value")),
+        ("RISKY", "🔴", selection_for_category_from_scored(scored, "risky")),
     ]
-    question = f"📚 Challenge — {fixture}\n🕒 {kickoff}\nWhich route are YOU backing?"
+
+    options = []
+    option_categories = []
+    for category, emoji, selection in category_rows:
+        if not selection:
+            continue
+        star = " ⭐" if category == bot_pick_category else ""
+        options.append(f"{emoji} {category}{star} — {selection}")
+        option_categories.append(category)
+
+    options.append("⚪ NO BET")
+    option_categories.append("NO BET")
+
+    question = f"📊 Community Verdict — {fixture}\n🕒 {kickoff}\nWhich official route are YOU backing?"
     response = send_telegram_poll(
         FOOTBALL_CHAT_ID,
         question,
@@ -4574,17 +4625,18 @@ def send_fixture_challenge_poll(scored, target_date=None, route_name="football_s
                 fixture_key=fixture_key_for_scored_setup(scored),
                 fixture=fixture,
                 options=options,
+                option_categories=option_categories,
+                bot_pick_category=bot_pick_category,
             )
     except Exception:
         pass
     return response
 
-
 def send_daily_challenge_poll(target_date=None, route_name="football_svr"):
     # Kept for manual /challenge compatibility. Official SVR scans now use
     # send_fixture_challenge_poll() once per posted setup.
     target_date = target_date or london_today()
-    question = f"📚 Daily Challenge — {scan_date_label(target_date)}\nWhich route are YOU backing?"
+    question = f"📊 Community Verdict — {scan_date_label(target_date)}\nWhich route are YOU backing?"
     response = send_telegram_poll(
         FOOTBALL_CHAT_ID,
         question,
@@ -4613,17 +4665,19 @@ def handle_challenge_poll_answer(update):
     if not poll_meta:
         return {"ok": True, "ignored": "unknown_poll"}
     option_id = option_ids[0]
-    category = challenge_category_from_poll_option(option_id)
+    option_text = ""
+    try:
+        option_text = (poll_meta.get("options") or [])[int(option_id)]
+    except Exception:
+        option_text = ""
+    category = challenge_category_from_poll_option(option_id, poll_meta.get("option_categories"), option_text)
     if not category:
         return {"ok": True, "ignored": "unknown_option"}
     try:
         target_date = datetime.fromisoformat(str(poll_meta.get("date"))).date()
     except Exception:
         target_date = london_today()
-    option_text = ""
-    try:
-        option_text = (poll_meta.get("options") or [])[int(option_id)]
-    except Exception:
+    if not option_text:
         option_text = category
     upsert_challenge_choice(
         answer.get("user") or {},
