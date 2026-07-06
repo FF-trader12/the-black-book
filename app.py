@@ -8146,6 +8146,237 @@ def send_specials_from_scan(events=None, target_date=None, sport_keys=None, forc
     }
 
 
+
+# ============================================================
+# v5.3.2b Command Safety Override
+# Requirement:
+# - /scanfootball and /scan are cache-only SVR scans.
+# - /scanfootball must NOT run Specials or market discovery.
+# - Only admins can force fresh API work.
+# - /forcefootball = admin-only SVR refresh.
+# - /forcespecials = admin-only Specials refresh/post.
+# - /specials = cache-only member view/post summary, no API refresh.
+# ============================================================
+
+try:
+    VERSION = "THE BLACK BOOK v5.3.2b"
+    LATEST_CHANGES.insert(0, "v5.3.2b Command Safety: /scanfootball is now cache-only SVR, Specials are separated, and only admins can force API refreshes.")
+except Exception:
+    pass
+
+
+def _bb532b_no_api_notice(target_date=None, league_key=None):
+    return "\n".join([
+        "🧊 <b>CACHE ONLY MODE</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date or london_today())}</b>",
+        f"League: <b>{league_display_name(league_key or 'default')}</b>",
+        "",
+        "No fresh API scan was triggered.",
+        "Fixtures/odds were not cached yet or the cache was empty.",
+        "",
+        "Admins can use <code>/forcefootball today</code> to rebuild SVR cache, or <code>/forcespecials today</code> for Specials.",
+    ])
+
+
+def scan_football_cache_only(target_date=None, sport_keys=None):
+    """Cache-only SVR scan. Never calls The Odds API and never runs Specials."""
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    events, errors, source = get_events_for_date(target_date, sport_keys, allow_refresh=False)
+    scored_events = []
+    for event in events or []:
+        scored = score_football_event(event)
+        if not scored:
+            continue
+        setup = select_best_setup(scored)
+        assessed_score = fixture_assessment_score(scored, setup)
+        if assessed_score < get_score_threshold():
+            continue
+        message = build_football_setup_message(scored)
+        if not message:
+            continue
+        scored["message"] = message
+        scored["assessment_score"] = assessed_score
+        scored["setup"] = setup
+        scored_events.append(scored)
+    scored_events.sort(key=lambda item: item.get("assessment_score", item.get("score", 0)), reverse=True)
+    return scored_events[:MAX_FOOTBALL_POSTS], errors, len(events or []), source
+
+
+def run_football_scan_cache_only(post_to_topic=True, target_date=None, sport_keys=None, league_key=None):
+    """Member-safe /scanfootball. Reads cache only and does not touch Specials."""
+    setups, errors, scanned_count, source = scan_football_cache_only(target_date, sport_keys)
+    posts_sent = 0
+    send_errors = []
+    if post_to_topic:
+        for setup in setups:
+            response = send_to_football_topic(setup["message"])
+            if getattr(response, "status_code", 500) == 200:
+                posts_sent += 1
+            else:
+                send_errors.append(getattr(response, "text", "Telegram send failed"))
+    summary = (
+        "📖 <b>THE BLACK BOOK SCAN</b>\n\n"
+        f"📅 Date: <b>{scan_date_label(target_date or london_today())}</b>\n"
+        f"🏆 League: <b>{league_display_name(league_key)}</b>\n"
+        f"Source: <b>{source}</b>\n"
+        f"⚽ Fixtures: <b>{scanned_count}</b>\n"
+        f"🔥 SVR Setups: <b>{len(setups)}</b>\n"
+        f"📤 Posted: <b>{posts_sent}</b>\n"
+        f"⚙️ Score: <b>{get_score_threshold()}</b>\n\n"
+        "<i>Cache-only: /scanfootball does not refresh fixtures, discover markets, or run Specials.</i>\n"
+    )
+    if not setups:
+        summary += "\nNo qualifying cached SVR setups found.\n"
+    if errors:
+        summary += "\n<b>Cache/API notes:</b>\n" + "\n".join([f"• {e}" for e in errors[:5]]) + "\n"
+    if send_errors:
+        summary += "\n<b>Telegram send errors:</b>\n" + "\n".join(send_errors[:3]) + "\n"
+    return {"setups": setups, "errors": errors, "scanned_count": scanned_count, "posts_sent": posts_sent, "summary": summary, "source": source}
+
+
+def run_football_scan_force_refresh(post_to_topic=True, target_date=None, sport_keys=None, league_key=None):
+    """Admin-only SVR refresh. Does not run Specials."""
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    events, errors = refresh_football_cache(target_date, sport_keys)
+    # Analyse the newly saved cache without triggering Specials.
+    result = run_football_scan_cache_only(post_to_topic=post_to_topic, target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+    result["errors"] = (errors or []) + (result.get("errors") or [])
+    result["summary"] += "\n✅ <b>Admin force refresh completed for SVR only.</b>\n⭐ Specials were not run by this command. Use <code>/forcespecials</code> separately.\n"
+    return result
+
+
+def build_cached_specials_message(args_text=""):
+    """Member-safe Specials view. Reads existing Specials analysis only; no force refresh."""
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    key = _bb532_specials_cache_key(target_date, sport_keys)
+    cache, bucket = _bb532_cache_bucket("specials_analysis")
+    record = bucket.get(key)
+    if not record:
+        return "\n".join([
+            "⭐ <b>THE BLACK BOOK SPECIALS</b>",
+            "",
+            f"Date: <b>{scan_date_label(target_date)}</b>",
+            f"League: <b>{league_display_name(league_key)}</b>",
+            "",
+            "No cached Specials combo is ready yet.",
+            "",
+            "<i>No API refresh was triggered. Specials are built by the scheduler or admin-only /forcespecials.</i>",
+        ])
+    combos = record.get("combos", []) or []
+    singles = record.get("singles", []) or []
+    qualifying_combos = [c for c in combos if int(c.get("score", 0) or 0) >= SPECIALS_COMBO_MIN_SCORE]
+    qualifying_singles = [c for c in singles if int(c.get("score", 0) or 0) >= SPECIALS_MIN_SCORE]
+    best = (qualifying_combos[:1] or qualifying_singles[:1])
+    lines = [
+        "⭐ <b>THE BLACK BOOK SPECIALS</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Source: <b>cached analysis</b>",
+        f"Cached at: <code>{record.get('saved_at', 'unknown')}</code>",
+        "",
+        f"Combo candidates: <b>{len(combos)}</b>",
+        f"Qualifying combos: <b>{len(qualifying_combos)}</b>",
+        f"Qualifying singles fallback: <b>{len(qualifying_singles)}</b>",
+    ]
+    if best:
+        candidate = best[0]
+        lines.extend([
+            "",
+            "<b>Best cached Special</b>",
+            f"{candidate.get('type', 'Special')} | <b>{candidate.get('score', 0)}/100</b>",
+            f"Odds: <b>{format_odds(candidate.get('best_price', 0))}</b>",
+            f"Selection: <b>{candidate.get('selection', 'Cached Special')}</b>",
+        ])
+    else:
+        lines.extend(["", "No qualifying cached Special currently passes threshold."])
+    lines.extend(["", "<i>Cache-only: /specials does not call the API. Admins can use /forcespecials to refresh/post.</i>"])
+    return "\n".join(lines)
+
+
+# Keep a reference to the previous webhook, then intercept high-risk commands safely.
+_BB532B_PREVIOUS_TELEGRAM_WEBHOOK = app.view_functions.get("telegram_webhook", telegram_webhook_v41)
+
+
+def telegram_webhook_v532b():
+    try:
+        update = request.get_json(force=True) or {}
+        message = update.get("message") or update.get("edited_message")
+        if not message:
+            return _BB532B_PREVIOUS_TELEGRAM_WEBHOOK()
+        text = str(message.get("text", "") or "").strip()
+        if not text.startswith("/"):
+            return _BB532B_PREVIOUS_TELEGRAM_WEBHOOK()
+        chat = message.get("chat", {}) or {}
+        chat_id = chat.get("id")
+        thread_id = message.get("message_thread_id")
+        from_user = message.get("from", {}) or {}
+        from_user_id = from_user.get("id")
+        lower_text = text.lower()
+        command = text.split()[0]
+        args_text = text[len(command):].strip()
+        tg_response = None
+
+        # Admin-only force/expensive commands.
+        force_prefixes = (
+            "/forcefootball", "/refreshodds", "/reloadfixtures", "/forcespecials", "/postspecials",
+            "/discovermarkets", "/marketsfootball", "/marketcheck", "/findspecials", "/specialscheck",
+            "/apiusage", "/clearcache"
+        )
+        if lower_text.startswith(force_prefixes) and not is_admin_user(from_user_id):
+            return jsonify({"ok": True, "ignored": "admin_only_force_command"}), 200
+
+        if lower_text.startswith("/forcefootball") or lower_text.startswith("/refreshodds") or lower_text.startswith("/reloadfixtures"):
+            target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+            result = run_football_scan_force_refresh(post_to_topic=True, target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            tg_response = send_admin_reply(result.get("summary", "SVR force refresh completed."))
+
+        elif lower_text.startswith("/scanfootball") or lower_text.startswith("/scan") or lower_text.startswith("/scantomorrow"):
+            scan_args = "tomorrow" if lower_text.startswith("/scantomorrow") else args_text
+            target_date, _, sport_keys, league_key = parse_scan_args(scan_args)
+            result = run_football_scan_cache_only(post_to_topic=True, target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            if result.get("scanned_count", 0) <= 0 and result.get("source") == "cache_missing":
+                tg_response = send_to_members_chat(_bb532b_no_api_notice(target_date, league_key))
+            else:
+                tg_response = send_to_members_chat(build_member_scan_summary(result, target_date, league_key))
+
+        elif lower_text.startswith("/specials"):
+            # Member-safe: view cached Specials only. No force refresh and no API calls.
+            tg_response = send_telegram_message(chat_id, build_cached_specials_message(args_text or "today"), thread_id=thread_id)
+
+        elif lower_text.startswith("/forcespecials") or lower_text.startswith("/postspecials"):
+            tg_response = send_admin_reply(force_specials_post(args_text or "today"))
+
+        elif lower_text.startswith("/findspecials") or lower_text.startswith("/specialscheck"):
+            tg_response = send_admin_reply(build_findspecials_message(args_text or "today"))
+
+        elif lower_text.startswith("/marketsfootball") or lower_text.startswith("/marketcheck") or lower_text.startswith("/discovermarkets"):
+            tg_response = send_admin_reply(build_marketsfootball_message(args_text or "today"))
+
+        elif lower_text.startswith("/apiusage"):
+            tg_response = send_admin_reply(build_apiusage_message())
+
+        elif lower_text.startswith("/clearcache"):
+            save_cache_state({"football": {}, "v532": {}})
+            tg_response = send_admin_reply("🧊 Cache cleared.")
+
+        else:
+            return _BB532B_PREVIOUS_TELEGRAM_WEBHOOK()
+
+        return jsonify({"ok": getattr(tg_response, "status_code", 500) == 200, "telegram_status": getattr(tg_response, "status_code", 500)}), 200
+    except Exception as e:
+        try:
+            send_to_testing("⚠️ <b>The Black Book</b>\n\nv5.3.2b command safety error: " + str(e)[:300])
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+app.view_functions["telegram_webhook"] = telegram_webhook_v532b
+
 if __name__ == "__main__":
     start_internal_scheduler()
     port = int(os.environ.get("PORT", "10000"))
