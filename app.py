@@ -24,8 +24,9 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v5.0"
+VERSION = "THE BLACK BOOK v5.0.1"
 LATEST_CHANGES = [
+    "v5.0.1 AI Assistant Fix: bot mention detection now supports @the_blackbookbot, @theblackbookbot and custom aliases.",
     "v5.0 AI Assistant: natural language intent engine, topic-aware replies and conversational Bet Builder added.",
     "Members can tag @theblackbookbot with normal questions like what is up today, best bet, why this pick, how are we doing or split £20.",
     "Assistant replies are personalised with @username/first name and stay grounded in ledger/cache/performance data only.",
@@ -63,6 +64,9 @@ TESTING_TOPIC_ID_RAW = os.environ.get("TESTING_TOPIC_ID", "").strip()
 TESTING_TOPIC_ID = int(TESTING_TOPIC_ID_RAW) if TESTING_TOPIC_ID_RAW.isdigit() else None
 CHAT_REDIRECT_COOLDOWN_SECONDS = int(os.environ.get("CHAT_REDIRECT_COOLDOWN_SECONDS", "600") or 600)
 BOT_USERNAME = os.environ.get("BOT_USERNAME", "theblackbookbot").strip().lstrip("@").lower()
+BOT_USERNAME_ALIASES = {x.strip().lstrip("@").lower() for x in os.environ.get("BOT_USERNAME_ALIASES", "theblackbookbot,the_blackbookbot").split(",") if x.strip()}
+if BOT_USERNAME:
+    BOT_USERNAME_ALIASES.add(BOT_USERNAME)
 AI_ASSISTANT_ENABLED = os.environ.get("AI_ASSISTANT_ENABLED", "true").lower() in ("1", "true", "yes", "on")
 AI_DEBUG_MODE = os.environ.get("AI_DEBUG_MODE", "false").lower() in ("1", "true", "yes", "on")
 ASSISTANT_CONTEXT_FILE = os.environ.get("ASSISTANT_CONTEXT_FILE", "/tmp/the_black_book/assistant_context.json")
@@ -4341,11 +4345,39 @@ def assistant_user_label(from_user):
     return "Member"
 
 
+def assistant_bot_mentioned(text):
+    raw = str(text or "").lower()
+    compact = raw.replace("_", "").replace(" ", "")
+    aliases = set(globals().get("BOT_USERNAME_ALIASES", set()) or set())
+    if globals().get("BOT_USERNAME"):
+        aliases.add(str(globals().get("BOT_USERNAME")).lower())
+    # Support both the real Telegram username and common typed variants.
+    aliases.update({"theblackbookbot", "the_blackbookbot", "blackbookbot"})
+    for alias in aliases:
+        clean = str(alias or "").strip().lstrip("@").lower()
+        if not clean:
+            continue
+        if "@" + clean in raw:
+            return True
+        if clean.replace("_", "") in compact:
+            return True
+    if "black book bot" in raw or "the black book" in raw:
+        return True
+    return False
+
+
 def normalise_ai_text(text):
     import re
     t = str(text or "").lower()
-    if BOT_USERNAME:
-        t = t.replace("@" + BOT_USERNAME.lower(), " ")
+    aliases = set(globals().get("BOT_USERNAME_ALIASES", set()) or set())
+    if globals().get("BOT_USERNAME"):
+        aliases.add(str(globals().get("BOT_USERNAME")).lower())
+    aliases.update({"theblackbookbot", "the_blackbookbot", "blackbookbot"})
+    for alias in aliases:
+        clean = str(alias or "").strip().lstrip("@").lower()
+        if clean:
+            t = t.replace("@" + clean, " ").replace(clean, " ").replace(clean.replace("_", ""), " ")
+    t = t.replace("black book bot", " ").replace("the black book", " ")
     t = t.replace("£", " £ ")
     t = re.sub(r"[^a-z0-9£\.\s]", " ", t)
     t = re.sub(r"\s+", " ", t).strip()
@@ -4358,8 +4390,7 @@ def assistant_should_respond(text, message):
     raw = str(text or "")
     if raw.startswith("/"):
         return False
-    low = raw.lower()
-    if BOT_USERNAME and ("@" + BOT_USERNAME.lower()) in low:
+    if assistant_bot_mentioned(raw):
         return True
     if message.get("reply_to_message"):
         replied = message.get("reply_to_message") or {}
