@@ -4166,18 +4166,343 @@ def build_ledger_status_message():
     return "\n".join(["📒 <b>THE BLACK BOOK LEDGER</b>", "", f"File: <code>{LEDGER_FILE}</code>", f"Total picks: <b>{len(picks)}</b>", f"Pending: <b>{len([p for p in picks if p.get('status') == 'pending'])}</b>", f"Last pick: <b>{picks[-1].get('pick_id') if picks else 'None'}</b>"])
 
 
+
+# =========================
+# v5.0.4 Member Challenge + manual settlement
+# =========================
+
+CHALLENGE_FILE = os.environ.get("CHALLENGE_FILE", str(DATA_DIR / "challenge.json"))
+
+
+def load_challenge_state():
+    data = read_json_file(CHALLENGE_FILE, {"choices": []})
+    if not isinstance(data, dict):
+        data = {"choices": []}
+    data.setdefault("choices", [])
+    return data
+
+
+def save_challenge_state(state):
+    write_json_file(CHALLENGE_FILE, state)
+
+
+def user_identity(from_user):
+    from_user = from_user or {}
+    username = str(from_user.get("username") or "").strip()
+    first = str(from_user.get("first_name") or "").strip()
+    label = f"@{username}" if username else (first or str(from_user.get("id") or "Member"))
+    return str(from_user.get("id") or ""), label
+
+
+def normalise_challenge_category(text):
+    t = normalise_ai_text(text)
+    if any(x in t for x in ["sit out", "sitting out", "no bet", "skip", "pass"]):
+        return "NO BET"
+    if any(x in t for x in ["safe", "banker", "low risk", "safer"]):
+        return "SAFE"
+    if any(x in t for x in ["value", "middle", "balanced"]):
+        return "VALUE"
+    if any(x in t for x in ["risky", "risk", "longshot", "long shot", "outsider", "spicy", "big odds"]):
+        return "RISKY"
+    return None
+
+
+def challenge_choice_requested(text):
+    t = normalise_ai_text(text)
+    cat = normalise_challenge_category(t)
+    if not cat:
+        return None
+    triggers = [
+        "i pick", "i choose", "my pick", "my choice", "put me", "put us", "i m on", "im on", "i am on",
+        "i ll take", "ill take", "i will take", "for me", "lock me", "give me", "go safe", "go value", "go risky",
+        "take safe", "take value", "take risky", "choose safe", "choose value", "choose risky"
+    ]
+    if any(x in t for x in triggers):
+        return cat
+    # Short replies in Members Chat such as "safe for me" or "value today" are allowed when the bot is mentioned.
+    if t in {"safe", "value", "risky", "no bet"} or t.endswith(" for me"):
+        return cat
+    return None
+
+
+def upsert_challenge_choice(from_user, category, target_date=None):
+    target_date = target_date or london_today()
+    user_id, label = user_identity(from_user)
+    if not user_id:
+        return None
+    state = load_challenge_state()
+    choices = state.setdefault("choices", [])
+    target = target_date.isoformat()
+    existing = None
+    for c in choices:
+        if str(c.get("user_id")) == str(user_id) and c.get("date") == target:
+            existing = c
+            break
+    record = {
+        "date": target,
+        "user_id": str(user_id),
+        "username": str((from_user or {}).get("username") or ""),
+        "label": label,
+        "category": category,
+        "updated_at": now_utc().isoformat(),
+    }
+    if existing:
+        existing.update(record)
+    else:
+        choices.append(record)
+    save_challenge_state(state)
+    return record
+
+
+def category_picks_for_date(target_date, category):
+    target = (target_date or london_today()).isoformat()
+    return [p for p in load_ledger_state().get("picks", []) if p.get("date") == target and str(p.get("category", "")).upper() == str(category).upper()]
+
+
+def category_result_for_date(target_date, category):
+    if category == "NO BET":
+        return {"status": "void", "profit": 0.0, "picks": [], "summary": "No bet selected"}
+    picks = category_picks_for_date(target_date, category)
+    if not picks:
+        return {"status": "pending", "profit": 0.0, "picks": [], "summary": "No category picks logged"}
+    if any(p.get("status") == "pending" for p in picks):
+        return {"status": "pending", "profit": 0.0, "picks": picks, "summary": "Awaiting settlement"}
+    settled = [p for p in picks if p.get("status") in ("won", "lost", "void")]
+    profit = sum(float(p.get("profit_points", 0) or 0) for p in settled)
+    if not settled:
+        status = "pending"
+    elif profit > 0:
+        status = "won"
+    elif profit < 0:
+        status = "lost"
+    else:
+        status = "void"
+    return {"status": status, "profit": profit, "picks": picks, "summary": f"{len(settled)} settled pick(s)"}
+
+
+def emoji_for_category(category):
+    return {"SAFE": "🟢", "VALUE": "🟡", "RISKY": "🔴", "NO BET": "⚪"}.get(str(category).upper(), "📌")
+
+
+def build_challenge_choice_message(from_user, category, target_date=None):
+    target_date = target_date or london_today()
+    rec = upsert_challenge_choice(from_user, category, target_date)
+    label = assistant_user_label(from_user)
+    lines = [
+        assistant_prefix(from_user),
+        "🏆 <b>Daily Challenge Entry Saved</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"Your Selection: <b>{emoji_for_category(category)} {category}</b>",
+        "",
+    ]
+    if category == "NO BET":
+        lines.extend(["You're sitting this one out today.", "No problem — discipline counts too."])
+    else:
+        picks = category_picks_for_date(target_date, category)
+        if picks:
+            lines.append(f"Logged {category} picks today: <b>{len(picks)}</b>")
+            for p in picks[:3]:
+                lines.append(f"• {p.get('selection')} — <i>{p.get('fixture')}</i>")
+        else:
+            lines.append(f"No {category} pick is logged yet for that date.")
+            lines.append("Your choice is saved and will track once picks/results are available.")
+    lines.extend(["", "Ask me <b>how am I doing?</b> any time to see your record."])
+    return "\n".join(lines)
+
+
+def challenge_records_for_user(user_id):
+    state = load_challenge_state()
+    return [c for c in state.get("choices", []) if str(c.get("user_id")) == str(user_id)]
+
+
+def build_myrecord_message(from_user):
+    user_id, label = user_identity(from_user)
+    choices = challenge_records_for_user(user_id)
+    won = lost = void = pending = 0
+    profit = 0.0
+    by_cat = {}
+    recent = []
+    for c in choices:
+        try:
+            d = datetime.fromisoformat(str(c.get("date"))).date()
+        except Exception:
+            continue
+        cat = str(c.get("category", "")).upper()
+        res = category_result_for_date(d, cat)
+        status = res.get("status")
+        profit += float(res.get("profit", 0) or 0)
+        by_cat.setdefault(cat, {"total": 0, "won": 0, "lost": 0, "profit": 0.0})
+        by_cat[cat]["total"] += 1
+        by_cat[cat]["profit"] += float(res.get("profit", 0) or 0)
+        if status == "won":
+            won += 1; by_cat[cat]["won"] += 1
+        elif status == "lost":
+            lost += 1; by_cat[cat]["lost"] += 1
+        elif status == "void":
+            void += 1
+        else:
+            pending += 1
+        recent.append((d, cat, status, float(res.get("profit", 0) or 0)))
+    settled = won + lost
+    win_rate = (won / max(1, settled)) * 100
+    best_cat = "None yet"
+    if by_cat:
+        best_cat = max(by_cat.items(), key=lambda kv: (kv[1].get("profit", 0), kv[1].get("won", 0)))[0]
+    lines = [
+        assistant_prefix(from_user),
+        "🏆 <b>Your Black Book Challenge Record</b>",
+        "",
+        f"Selections Made: <b>{len(choices)}</b>",
+        f"Won/Lost/Void/Pending: <b>{won}/{lost}/{void}/{pending}</b>",
+        f"Win Rate: <b>{win_rate:.1f}%</b>",
+        f"Profit: <b>{profit:+.2f} Points</b>",
+        f"Best Category: <b>{emoji_for_category(best_cat)} {best_cat}</b>",
+        "",
+    ]
+    if by_cat:
+        lines.append("<b>Category Breakdown</b>")
+        for cat in ["SAFE", "VALUE", "RISKY", "NO BET"]:
+            if cat in by_cat:
+                b = by_cat[cat]
+                lines.append(f"{emoji_for_category(cat)} {cat}: {b['total']} entries | {b['won']}W/{b['lost']}L | {b['profit']:+.2f} pts")
+        lines.append("")
+    if recent:
+        lines.append("<b>Recent Entries</b>")
+        for d, cat, status, pts in sorted(recent, key=lambda x: x[0], reverse=True)[:5]:
+            icon = "✅" if status == "won" else "❌" if status == "lost" else "➖" if status == "void" else "⏳"
+            lines.append(f"{d.strftime('%d %b')} — {emoji_for_category(cat)} {cat} — {icon} {status.upper()} ({pts:+.2f} pts)")
+    else:
+        lines.extend(["No challenge selections yet.", "Try: <code>@the_blackbookbot put me on Safe today</code>"])
+    return "\n".join(lines)
+
+
+def user_challenge_summary(user_id):
+    # Used for leaderboard.
+    dummy = {"id": user_id}
+    choices = challenge_records_for_user(user_id)
+    won = lost = pending = 0
+    profit = 0.0
+    label = "Member"
+    for c in choices:
+        label = c.get("label") or label
+        try:
+            d = datetime.fromisoformat(str(c.get("date"))).date()
+        except Exception:
+            continue
+        res = category_result_for_date(d, str(c.get("category", "")).upper())
+        if res.get("status") == "won": won += 1
+        elif res.get("status") == "lost": lost += 1
+        elif res.get("status") == "pending": pending += 1
+        profit += float(res.get("profit", 0) or 0)
+    return {"user_id": user_id, "label": label, "entries": len(choices), "won": won, "lost": lost, "pending": pending, "profit": profit, "win_rate": (won / max(1, won + lost)) * 100}
+
+
+def build_leaderboard_message():
+    state = load_challenge_state()
+    user_ids = sorted({str(c.get("user_id")) for c in state.get("choices", []) if c.get("user_id")})
+    rows = [user_challenge_summary(uid) for uid in user_ids]
+    rows = [r for r in rows if r["entries"] > 0]
+    rows.sort(key=lambda r: (r["profit"], r["win_rate"], r["entries"]), reverse=True)
+    lines = ["🏆 <b>THE BLACK BOOK CHALLENGE LEADERBOARD</b>", "", "Ranked by profit points, then win rate.", ""]
+    if not rows:
+        lines.append("No challenge entries yet.")
+    for i, r in enumerate(rows[:10], start=1):
+        medal = "🥇" if i == 1 else "🥈" if i == 2 else "🥉" if i == 3 else f"{i}."
+        lines.append(f"{medal} <b>{r['label']}</b> — {r['profit']:+.2f} pts | {r['win_rate']:.1f}% | {r['won']}W/{r['lost']}L | {r['entries']} entries")
+    return "\n".join(lines)
+
+
+def build_challenge_menu_message(target_date=None):
+    target_date = target_date or london_today()
+    picks = pending_picks_for_date(target_date)
+    cats = sorted({str(p.get("category", "")).upper() for p in picks if str(p.get("category", "")).upper() in {"SAFE", "VALUE", "RISKY"}})
+    lines = [
+        "🏆 <b>THE BLACK BOOK DAILY CHALLENGE</b>",
+        "━━━━━━━━━━━━━━",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        "",
+        "Which route are you backing today?",
+        "",
+        "🟢 SAFE",
+        "🟡 VALUE",
+        "🔴 RISKY",
+        "⚪ NO BET",
+        "",
+        "Reply naturally, for example:",
+        "<code>@the_blackbookbot put me on Safe</code>",
+        "<code>@the_blackbookbot value for me</code>",
+        "",
+    ]
+    if cats:
+        lines.append("Currently logged categories: <b>" + ", ".join(cats) + "</b>")
+    else:
+        lines.append("No SVR categories are logged yet. You can still make a choice and it will track once results are available.")
+    return "\n".join(lines)
+
+
+def settle_pick_by_id(pick_id, status, result_text=""):
+    status = str(status or "").lower().strip()
+    if status not in {"won", "lost", "void", "postponed", "pending"}:
+        return False, "Status must be won/lost/void/postponed/pending."
+    state = load_ledger_state()
+    for p in state.get("picks", []):
+        if str(p.get("pick_id", "")).lower() == str(pick_id or "").lower():
+            stake = float(p.get("stake_points", 1) or 1)
+            odds = float(p.get("odds_decimal", 1) or 1)
+            if status == "won":
+                profit = stake * (odds - 1)
+            elif status == "lost":
+                profit = -stake
+            else:
+                profit = 0.0
+            p["status"] = status
+            p["result"] = result_text or status
+            p["profit_points"] = round(profit, 2)
+            p["settled_at"] = now_utc().isoformat()
+            save_ledger_state(state)
+            return True, f"{p.get('pick_id')} settled as {status.upper()} ({profit:+.2f} pts)."
+    return False, "Pick ID not found."
+
+
+def build_settle_help_message():
+    return "\n".join([
+        "🧾 <b>Manual Settlement</b>",
+        "",
+        "Use after the game result is known:",
+        "<code>/settle BB-20260706-001 won 2-1</code>",
+        "<code>/settle BB-20260706-002 lost 0-0</code>",
+        "<code>/settle BB-20260706-003 void postponed</code>",
+        "",
+        "Once a pick is settled, member challenge records update automatically from the ledger.",
+    ])
+
+
+def build_result_checking_message():
+    return "\n".join([
+        "🧠 <b>Result Checking Plan</b>",
+        "",
+        "Yes — the safe route is:",
+        "1️⃣ Log every official pick to the ledger.",
+        "2️⃣ Settle results from a verified result source after full time.",
+        "3️⃣ Update profit points, ROI and member challenge records from the ledger.",
+        "",
+        "For now this version includes manual settlement with <code>/settle</code>.",
+        "Auto-settlement can be added next using a scores/results endpoint, but I don't want to fake results until the source is proven reliable.",
+    ])
+
 def build_helpadmin_message():
     return "\n".join([
         "👑 <b>THE BLACK BOOK ADMIN</b>", "",
         "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
         "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
-        "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
+        "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/settle BB-YYYYMMDD-001 won", "/resultcheck", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
     ])
 
 
 def build_help_message():
     return "\n".join([
-        "📚 <b>THE BLACK BOOK HELP</b>", "", "<b>Members</b>", "/record", "/results", "/openbets", "/history", "/monthly", "/stake 20 football today", "", "<b>Football</b>", "/scanfootball tomorrow", "/previewfootball tomorrow", "/dailyacca tomorrow", "/showallfootball tomorrow", "", "<i>Official picks post in Football SVR. Accas post in Football Accas.</i>",
+        "📚 <b>THE BLACK BOOK HELP</b>", "", "<b>Members</b>", "/record", "/results", "/openbets", "/history", "/monthly", "/stake 20 football today", "/challenge safe", "/myrecord", "/leaderboard", "", "<b>Football</b>", "/scanfootball tomorrow", "/previewfootball tomorrow", "/dailyacca tomorrow", "/showallfootball tomorrow", "", "<i>Official picks post in Football SVR. Accas post in Football Accas.</i>",
     ])
 
 
@@ -4204,61 +4529,208 @@ def build_member_acca_summary(target_date=None, destination="Football Accas"):
 
 
 def parse_stake_command(args_text):
+    """Parse /stake commands.
+
+    Supported examples:
+    /stake 20 football tomorrow
+    /stake 20 football tomorrow svr
+    /stake 20 football tomorrow acca
+    /stake 20 football tomorrow svr acca
+    /stake 20 football tomorrow both
+
+    Default is SVR singles only when the member does not specify acca/SVR.
+    """
     parts = str(args_text or "").strip().split()
     if not parts:
-        return None, "football", london_today()
+        return None, "football", london_today(), True, False
+
     stake = safe_float(parts[0])
     sport = "football"
-    date_text = "today"
-    if len(parts) >= 2:
-        sport = parts[1].lower()
-    if len(parts) >= 3:
-        date_text = " ".join(parts[2:])
+    include_svr = False
+    include_acca = False
+    date_tokens = []
+
+    sport_tokens = {"football", "footy", "soccer"}
+    svr_tokens = {"svr", "single", "singles", "pick", "picks", "selection", "selections"}
+    acca_tokens = {"acca", "accas", "accumulator", "accumulators", "dailyacca", "dailyaccas"}
+    both_tokens = {"both", "all", "everything"}
+
+    for token in parts[1:]:
+        clean = token.lower().replace("/", "").replace(",", "").strip()
+        if clean in sport_tokens:
+            sport = "football"
+        elif clean in svr_tokens:
+            include_svr = True
+        elif clean in acca_tokens:
+            include_acca = True
+        elif clean in both_tokens:
+            include_svr = True
+            include_acca = True
+        else:
+            date_tokens.append(token)
+
+    # If the user did not specify the product, default to SVR only.
+    if not include_svr and not include_acca:
+        include_svr = True
+
+    date_text = " ".join(date_tokens).strip() or "today"
     target_date, _ = parse_scan_date(date_text)
-    return stake, sport, target_date
+    return stake, sport, target_date, include_svr, include_acca
 
 
-def build_stake_message(args_text, user_label=None):
-    stake, sport, target_date = parse_stake_command(args_text)
-    if stake is None or stake <= 0:
-        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nUse: <code>/stake 20 football today</code>"
-    if sport != "football":
-        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nFootball is available first. Other sports can plug into the same ledger later."
-    picks = pending_picks_for_date(target_date)
-    if not picks:
-        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nNo official Black Book picks are logged for that date yet."
-    weights = {"SAFE": 1.0, "VALUE": 0.65, "RISKY": 0.35, "ACCA": 0.25}
-    ranked = sorted(picks, key=lambda p: (weights.get(p.get("category"), 0.5) * max(1, int(p.get("confidence_score", 50) or 50))), reverse=True)
-    max_picks = int(min(len(ranked), max(1, int(stake))))
-    used = ranked[:max_picks]
-    raw_weights = [weights.get(p.get("category"), 0.5) * max(1, int(p.get("confidence_score", 50) or 50)) for p in used]
-    total_w = sum(raw_weights) or 1
-    allocations = [max(1, round(stake * w / total_w)) for w in raw_weights]
-    diff = int(round(stake - sum(allocations)))
+def split_integer_amount(total, weights):
+    """Split a stake into whole-pound allocations that add back to total."""
+    try:
+        total = int(round(float(total)))
+    except Exception:
+        total = 0
+    if total <= 0 or not weights:
+        return []
+    total_w = sum(max(0, float(w or 0)) for w in weights) or 1
+    allocations = [max(1, round(total * max(0, float(w or 0)) / total_w)) for w in weights]
+    diff = total - sum(allocations)
     i = 0
     while diff != 0 and allocations:
         idx = i % len(allocations)
         if diff > 0:
-            allocations[idx] += 1; diff -= 1
+            allocations[idx] += 1
+            diff -= 1
         elif allocations[idx] > 1:
-            allocations[idx] -= 1; diff += 1
-        else:
+            allocations[idx] -= 1
             diff += 1
+        else:
+            # Cannot reduce this leg below £1, try the next one.
+            pass
         i += 1
-        if i > 100:
+        if i > 200:
             break
-    lines = []
-    if user_label:
-        lines.extend([str(user_label), ""])
-    lines.extend(["💰 <b>BLACK BOOK BET BUILDER</b>", "", f"Stake Size: <b>{money(stake)}</b>", f"Date: <b>{scan_date_label(target_date)}</b>", f"Official Picks Found: <b>{len(picks)}</b>", "", "<b>Recommended Spread</b>", ""])
-    for amount, p in zip(allocations, used):
-        lines.append(f"{money(amount)} — {p.get('selection')}\n<i>{p.get('fixture')} | {p.get('category')} | {p.get('odds_fractional')}</i>")
-    lines.extend(["", f"Total Stake: <b>{money(sum(allocations))}</b>", "", "<i>Higher stake goes to stronger confidence picks. Risky picks get smaller allocation. Built only from official logged Black Book selections.</i>"])
-    if len(used) >= 2:
-        acca_odds = 1.0
-        for p in used[:3]:
-            acca_odds *= float(p.get("odds_decimal", 1) or 1)
-        lines.extend(["", "<b>Optional Small Acca</b>", " + ".join([p.get("selection", "Pick") for p in used[:3]]), f"Total Odds: <b>{format_odds(acca_odds)}</b>"])
+    return allocations
+
+
+def clean_user_label(user_label):
+    label = str(user_label or "").strip()
+    if not label:
+        return ""
+    return label if label.startswith("@") else f"@{label}"
+
+
+def build_svr_stake_rows(picks, stake):
+    weights = {"SAFE": 1.0, "VALUE": 0.65, "RISKY": 0.35}
+    ranked = sorted(
+        picks,
+        key=lambda p: (weights.get(str(p.get("category", "")).upper(), 0.5) * max(1, int(p.get("confidence_score", 50) or 50))),
+        reverse=True,
+    )
+    max_picks = int(min(len(ranked), max(1, int(round(float(stake or 0))))))
+    used = ranked[:max_picks]
+    raw_weights = [weights.get(str(p.get("category", "")).upper(), 0.5) * max(1, int(p.get("confidence_score", 50) or 50)) for p in used]
+    allocations = split_integer_amount(stake, raw_weights)
+    return list(zip(allocations, used))
+
+
+def acca_from_picks(picks):
+    if len(picks) < 2:
+        return None
+    ranked = sorted(picks, key=lambda p: int(p.get("confidence_score", 50) or 50), reverse=True)[:3]
+    odds = 1.0
+    selections = []
+    for p in ranked:
+        try:
+            odds *= float(p.get("odds_decimal", 1) or 1)
+        except Exception:
+            odds *= 1
+        selections.append(str(p.get("selection", "Pick")))
+    return {
+        "selection": " + ".join(selections),
+        "odds_decimal": round(odds, 2),
+        "odds_fractional": format_odds(odds),
+        "legs": ranked,
+    }
+
+
+def build_stake_message(args_text, user_label=None):
+    stake, sport, target_date, include_svr, include_acca = parse_stake_command(args_text)
+    if stake is None or stake <= 0:
+        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nUse: <code>/stake 20 football today</code>"
+    if sport != "football":
+        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nFootball is available first. Other sports can plug into the same ledger later."
+
+    all_picks = pending_picks_for_date(target_date)
+    svr_picks = [p for p in all_picks if str(p.get("category", "")).upper() != "ACCA"]
+    acca_picks = [p for p in all_picks if str(p.get("category", "")).upper() == "ACCA"]
+
+    if include_svr and not svr_picks and not include_acca:
+        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nNo official SVR picks are logged for that date yet."
+    if include_acca and not acca_picks and not svr_picks:
+        return "💰 <b>BLACK BOOK BET BUILDER</b>\n\nNo official Black Book picks are logged for that date yet."
+
+    total_stake = int(round(float(stake)))
+    if include_svr and include_acca:
+        acca_stake = max(1, int(round(total_stake * 0.20)))
+        svr_stake = max(0, total_stake - acca_stake)
+    elif include_acca and not include_svr:
+        acca_stake = total_stake
+        svr_stake = 0
+    else:
+        svr_stake = total_stake
+        acca_stake = 0
+
+    lines = ["💰 <b>BLACK BOOK BET BUILDER</b>", "━━━━━━━━━━━━━━"]
+    label = clean_user_label(user_label)
+    if label:
+        lines.extend([f"👤 For: <b>{label}</b>", ""])
+    lines.extend([
+        f"Stake Size: <b>{money(total_stake)}</b>",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"Plan: <b>{'SVR + Acca' if include_svr and include_acca else 'Acca only' if include_acca else 'SVR only'}</b>",
+        f"Official SVR Picks Found: <b>{len(svr_picks)}</b>",
+    ])
+    if include_acca:
+        lines.append(f"Official Accas Found: <b>{len(acca_picks)}</b>")
+    lines.append("")
+
+    total_allocated = 0
+
+    if include_svr:
+        if svr_picks and svr_stake > 0:
+            lines.extend(["🎯 <b>SVR Recommended Spread</b>", ""])
+            for amount, p in build_svr_stake_rows(svr_picks, svr_stake):
+                total_allocated += int(amount)
+                lines.append(f"{money(amount)} — {p.get('selection')}\n<i>{p.get('fixture')} | {p.get('category')} | {p.get('odds_fractional')}</i>")
+            lines.append("")
+        else:
+            lines.extend(["🎯 <b>SVR Recommended Spread</b>", "No official SVR picks are logged for that date yet.", ""])
+
+    if include_acca:
+        lines.extend(["🏆 <b>Acca Section</b>"])
+        if acca_picks:
+            # Use the highest-confidence logged acca if/when daily accas are logged into the ledger.
+            best_acca = sorted(acca_picks, key=lambda p: int(p.get("confidence_score", 50) or 50), reverse=True)[0]
+            total_allocated += int(acca_stake)
+            lines.extend([
+                f"{money(acca_stake)} — {best_acca.get('selection')}",
+                f"<i>{best_acca.get('fixture')} | ACCA | {best_acca.get('odds_fractional')}</i>",
+            ])
+        else:
+            # Until full daily acca logging is added, build a small acca only when the user requests it.
+            acca = acca_from_picks(svr_picks)
+            if acca:
+                total_allocated += int(acca_stake)
+                lines.extend([
+                    f"{money(acca_stake)} — Small Acca from SVR picks",
+                    acca["selection"],
+                    f"Total Odds: <b>{acca['odds_fractional']}</b>",
+                    "<i>No separate daily acca is logged yet, so this is built from official SVR picks only.</i>",
+                ])
+            else:
+                lines.append("No acca available for that date yet. Ask for SVR only or wait for Football Accas to be posted.")
+        lines.append("")
+
+    lines.extend([
+        f"Total Stake: <b>{money(total_allocated or total_stake)}</b>",
+        "",
+        "<i>Default is SVR only. Add 'acca' or 'svr acca' if you want accas included. Built only from official logged Black Book selections.</i>",
+    ])
     return "\n".join(lines)
 
 
@@ -4465,6 +4937,10 @@ ASSISTANT_INTENTS = {
     "best_bet": [("best bet", 16), ("top pick", 16), ("strongest", 12), ("safest", 12), ("banker", 12), ("cert", 10), ("lock", 10), ("one bet", 12), ("favourite", 10), ("favorite", 10), ("number one", 10), ("most confident", 14), ("highest confidence", 14)],
     "value_pick": [("value", 14), ("best value", 18), ("decent odds", 10), ("worth the odds", 10), ("price", 5)],
     "risky_pick": [("risky", 14), ("longshot", 14), ("long shot", 14), ("outsider", 12), ("underdog", 12), ("spicy", 10), ("hail mary", 12), ("big odds", 12), ("high return", 10)],
+    "my_record": [("how am i doing", 22), ("hows my selections", 20), ("how are my selections", 20), ("my selections", 18), ("my record", 18), ("my stats", 18), ("my results", 18), ("my picks", 16), ("am i in profit", 18), ("my roi", 16), ("my streak", 16), ("how am i getting on", 20)],
+    "leaderboard": [("leaderboard", 20), ("who s winning", 18), ("whos winning", 18), ("who is winning", 18), ("top ten", 14), ("rankings", 14), ("am i top", 14)],
+    "challenge_choice": [("i pick", 18), ("i choose", 18), ("my pick", 16), ("my choice", 16), ("put me", 18), ("i m on", 18), ("im on", 18), ("for me", 12), ("lock me", 16), ("safe for me", 20), ("value for me", 20), ("risky for me", 20), ("no bet", 16)],
+    "challenge_menu": [("challenge", 16), ("daily challenge", 20), ("vote", 12), ("community pick", 14), ("what can i pick", 12)],
     "performance": [("record", 12), ("roi", 12), ("win rate", 12), ("streak", 10), ("how are we doing", 14), ("results", 10), ("monthly", 8), ("weekly", 8), ("performance", 10), ("profit", 8)],
     "open_bets": [("open bets", 16), ("pending", 12), ("still running", 10), ("what s open", 10), ("whats open", 10), ("live bets", 10)],
     "acca": [("acca", 14), ("accas", 14), ("accumulator", 12), ("safe acca", 16), ("value acca", 16), ("risky acca", 16), ("does the acca", 12)],
@@ -4485,6 +4961,8 @@ def assistant_detect_intent(text, topic_name=None):
         scores["performance"] = scores.get("performance", 0) + 6
     if topic_name == "bet_builder":
         scores["bet_builder"] = scores.get("bet_builder", 0) + 8
+    if challenge_choice_requested(text):
+        scores["challenge_choice"] = scores.get("challenge_choice", 0) + 24
     if topic_name == "football_accas":
         scores["acca"] = scores.get("acca", 0) + 8
     if topic_name == "football_svr" and scores.get("why_explain", 0) == 0:
@@ -4543,8 +5021,38 @@ def format_pick_short(p):
     return f"{p.get('selection')}\n<i>{p.get('fixture')} | {p.get('category')} | {p.get('odds_fractional')} | {p.get('fixture_score', 0)}/100</i>"
 
 
-def assistant_prefix(from_user):
-    return f"{assistant_user_label(from_user)}\n\n📚 <b>THE BLACK BOOK</b>\n"
+def assistant_prefix(from_user, title="THE BLACK BOOK"):
+    user = assistant_user_label(from_user)
+    lines = []
+    if user:
+        lines.append(f"<b>{user}</b>")
+        lines.append("")
+    lines.extend([
+        f"📚 <b>{title}</b>",
+        "━━━━━━━━━━━━━━",
+    ])
+    return "\n".join(lines) + "\n"
+
+
+def format_pick_premium(p, label="Best Bet"):
+    if not p:
+        return "No official pick logged."
+    emoji = "⭐"
+    category = str(p.get("category", "")).upper()
+    if category == "SAFE":
+        emoji = "🟢"
+    elif category == "VALUE":
+        emoji = "🟡"
+    elif category == "RISKY":
+        emoji = "🔴"
+    elif category == "ACCA":
+        emoji = "🎟️"
+    return "\n".join([
+        f"{emoji} <b>{label}</b>",
+        f"<b>{p.get('selection')}</b>",
+        f"<i>{p.get('fixture')}</i>",
+        f"{p.get('category')} | {p.get('odds_fractional')} | {p.get('fixture_score', 0)}/100",
+    ])
 
 
 def build_assistant_today_summary(from_user, target_date=None):
@@ -4553,15 +5061,29 @@ def build_assistant_today_summary(from_user, target_date=None):
     best = best_ledger_pick(target_date)
     lines = [assistant_prefix(from_user), f"📅 <b>{scan_date_label(target_date)}</b>", ""]
     if not picks:
-        lines.extend(["Quiet day so far.", "", "No official Black Book picks are logged for this date yet.", "I'd rather wait than force a bet."])
+        lines.extend([
+            "🧊 <b>Quiet day so far.</b>",
+            "",
+            "No official Black Book picks are logged for this date yet.",
+            "I'd rather wait than force a bet.",
+            "",
+            "Check back after the scan or keep an eye on ⚽ <b>Football SVR</b>.",
+            "",
+            "<i>Find The Edge.</i>",
+        ])
         return "\n".join(lines)
-    lines.append(f"We've got <b>{len(picks)}</b> official selection{'s' if len(picks) != 1 else ''} logged.")
-    lines.append("")
+    lines.extend([
+        f"✅ We've got <b>{len(picks)}</b> official selection{'s' if len(picks) != 1 else ''} logged.",
+        "",
+    ])
     if best:
-        lines.extend(["⭐ <b>Best Bet</b>", format_pick_short(best), ""])
-    lines.extend(["Full cards are in ⚽ <b>Football SVR</b>."])
-    if any(str(p.get("category")) == "ACCA" for p in picks):
-        lines.append("Accas are in ⚽ <b>Football Accas</b>.")
+        lines.extend([format_pick_premium(best, "Best Bet"), ""])
+    lines.extend([
+        "📍 Full cards are in ⚽ <b>Football SVR</b>.",
+    ])
+    if any(str(p.get("category", "")).upper() == "ACCA" for p in picks):
+        lines.append("🎟️ Accas are in ⚽ <b>Football Accas</b>.")
+    lines.extend(["", "<i>Find The Edge.</i>"])
     return "\n".join(lines)
 
 
@@ -4570,18 +5092,74 @@ def build_assistant_best_bet(from_user, target_date=None, category=None):
     p = best_ledger_pick(target_date, category=category)
     lines = [assistant_prefix(from_user), f"📅 <b>{scan_date_label(target_date)}</b>", ""]
     if not p:
+        if category == "RISKY":
+            fallback = best_ledger_pick(target_date)
+            lines.extend([
+                "🔴 <b>Risky Check</b>",
+                "",
+                "No RISKY official pick is logged for that date yet.",
+                "That normally means no high-odds setup has met Black Book standards.",
+            ])
+            if fallback:
+                lines.extend(["", "I'd lean towards the strongest logged SVR pick instead:", "", format_pick_premium(fallback, "Strongest Logged Pick")])
+            lines.extend(["", "📍 Check ⚽ <b>Football SVR</b> once the scan has posted."])
+            return "\n".join(lines)
         label = f"{category} " if category else ""
-        lines.append(f"No {label}official pick is logged for that date yet.")
-        lines.append("Check Football SVR once the scan has posted.")
+        lines.extend([
+            f"No {label}official pick is logged for that date yet.",
+            "Check ⚽ <b>Football SVR</b> once the scan has posted.",
+        ])
         return "\n".join(lines)
-    title = "⭐ <b>Best Bet</b>"
+    title = "Best Bet"
     if category == "SAFE":
-        title = "🟢 <b>Safest Pick</b>"
+        title = "Safest Pick"
     elif category == "VALUE":
-        title = "🟡 <b>Best Value Pick</b>"
+        title = "Best Value Pick"
     elif category == "RISKY":
-        title = "🔴 <b>Risky Pick</b>"
-    lines.extend([title, format_pick_short(p), "", "This is based only on official Black Book selections already logged."])
+        title = "Risky Pick"
+    lines.extend([format_pick_premium(p, title), "", "This is based only on official Black Book selections already logged."])
+    return "\n".join(lines)
+
+
+def build_assistant_safe_vs_risky(from_user, target_date=None):
+    target_date = target_date or london_today()
+    safe = best_ledger_pick(target_date, category="SAFE")
+    risky = best_ledger_pick(target_date, category="RISKY")
+    best = best_ledger_pick(target_date)
+    lines = [assistant_prefix(from_user), f"📅 <b>{scan_date_label(target_date)}</b>", "", "⚖️ <b>Safe vs Risky</b>", ""]
+    if not safe and not risky and not best:
+        lines.extend([
+            "No official SVR picks are logged for that date yet.",
+            "I'd wait for the scan before choosing a staking style.",
+            "",
+            "📍 Check ⚽ <b>Football SVR</b> once selections are posted.",
+        ])
+        return "\n".join(lines)
+    if risky and safe:
+        lines.extend([
+            "I'd lean <b>Safe first</b> unless you're deliberately chasing a bigger return.",
+            "",
+            format_pick_premium(safe, "Safer Route"),
+            "",
+            format_pick_premium(risky, "Riskier Route"),
+            "",
+            "My view: keep the bigger stake on Safe/Value and keep Risky smaller.",
+        ])
+    elif risky and not safe:
+        lines.extend([
+            "There is a Risky pick logged, but no Safe pick for that date.",
+            "I'd keep the stake smaller than normal.",
+            "",
+            format_pick_premium(risky, "Risky Option"),
+        ])
+    else:
+        lines.extend([
+            "I'd avoid forcing a Risky play here.",
+            "No RISKY official pick is logged, so the better route is the strongest SVR pick already posted.",
+            "",
+            format_pick_premium(safe or best, "Recommended Route"),
+        ])
+    lines.extend(["", "📍 Full cards are in ⚽ <b>Football SVR</b>.", "", "<i>Find The Edge.</i>"])
     return "\n".join(lines)
 
 
@@ -4613,7 +5191,7 @@ def build_assistant_pick_explain(from_user, topic_name, target_date=None):
 def build_assistant_acca(from_user, target_date=None):
     target_date = target_date or london_today()
     picks = [p for p in ledger_picks_for_date(target_date, include_all=False) if str(p.get("category", "")).upper() == "ACCA"]
-    lines = [assistant_prefix(from_user), "🎟️ <b>Acca Check</b>", ""]
+    lines = [assistant_prefix(from_user), "🎟️ <b>Acca Check</b>", "━━━━━━━━━━━━━━", ""]
     if not picks:
         lines.extend(["No official acca is logged for that date yet.", "Check Football Accas once the daily accas are posted."])
     else:
@@ -4648,7 +5226,17 @@ def build_assistant_reply(text, message, from_user):
     if intent == "unknown" and str(text or "").strip().lower() in ("why", "why?", "how", "how?", "explain", "explain?"):
         intent = ctx.get("last_intent") or "why_explain"
     debug = f"\n\n<i>AI Debug: {intent} ({confidence}) | topic={topic_name}</i>" if AI_DEBUG_MODE and is_admin_user(user_id) else ""
-    if intent == "responsible_gambling":
+    if intent == "challenge_choice":
+        reply = build_challenge_choice_message(from_user, challenge_choice_requested(text), target_date)
+    elif intent == "my_record":
+        reply = build_myrecord_message(from_user)
+    elif intent == "leaderboard":
+        reply = build_leaderboard_message()
+    elif intent == "challenge_menu":
+        reply = build_challenge_menu_message(target_date)
+    elif intent == "safe_vs_risky":
+        reply = build_assistant_safe_vs_risky(from_user, target_date)
+    elif intent == "responsible_gambling":
         reply = build_assistant_responsible(from_user)
     elif intent == "bet_builder":
         reply = build_assistant_stake_from_text(from_user, text)
@@ -4714,7 +5302,7 @@ def telegram_webhook_v41():
         lower_text = text.lower()
         command = text.split()[0]
         args_text = text[len(command):].strip()
-        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures", "/testmorning", "/testpreview", "/testaccas", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
+        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures", "/settle", "/resultcheck", "/testmorning", "/testpreview", "/testaccas", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
         if lower_text.startswith(admin_prefixes) and not is_admin_user(from_user_id):
             return jsonify({"ok": True, "ignored": "admin_only"}), 200
         tg_response = None
@@ -4741,6 +5329,16 @@ def telegram_webhook_v41():
             tg_response = send_to_performance_topic(build_weekly_message())
         elif lower_text.startswith("/stake"):
             tg_response = send_to_bet_builder_topic(build_stake_message(args_text, user_label=assistant_user_label(from_user)))
+        elif lower_text.startswith("/challenge"):
+            cat = normalise_challenge_category(args_text)
+            if cat:
+                tg_response = send_to_members_chat(build_challenge_choice_message(from_user, cat, london_today()))
+            else:
+                tg_response = send_to_members_chat(build_challenge_menu_message(london_today()))
+        elif lower_text.startswith("/myrecord") or lower_text.startswith("/mychallenge"):
+            tg_response = send_to_performance_topic(build_myrecord_message(from_user))
+        elif lower_text.startswith("/leaderboard"):
+            tg_response = send_to_performance_topic(build_leaderboard_message())
         elif lower_text.startswith("/testwelcome") or lower_text.startswith("/welcome"):
             tg_response = send_admin_reply(build_member_welcome_message("test member"))
         elif lower_text.startswith("/testmorning") or lower_text.startswith("/morning"):
@@ -4760,6 +5358,15 @@ def telegram_webhook_v41():
             tg_response = send_admin_reply(build_scheduler_status_message())
         elif lower_text.startswith("/ledgerstatus"):
             tg_response = send_admin_reply(build_ledger_status_message())
+        elif lower_text.startswith("/resultcheck"):
+            tg_response = send_admin_reply(build_result_checking_message())
+        elif lower_text.startswith("/settle"):
+            parts = args_text.split(maxsplit=2)
+            if len(parts) < 2:
+                tg_response = send_admin_reply(build_settle_help_message())
+            else:
+                ok, msg = settle_pick_by_id(parts[0], parts[1], parts[2] if len(parts) > 2 else "")
+                tg_response = send_admin_reply(("✅ " if ok else "⚠️ ") + msg)
         elif lower_text.startswith("/cache"):
             tg_response = send_admin_reply(build_cache_status_message())
         elif lower_text.startswith("/settings"):
