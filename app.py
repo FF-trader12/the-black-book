@@ -26,6 +26,7 @@ ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
 VERSION = "THE BLACK BOOK v5.2.0"
 LATEST_CHANGES = [
+    "v5.2.3 Specials command routing cleaned up: /testspecials now posts the foundation/test card into Testing only, and Specials discovery/posting commands are visible in help menus.",
     "v5.2.2 Manual test commands now post realistic example cards to Testing instead of only status summaries.",
     "v5.2.2 /testfinalcall and /testbetsclosed now show the actual card style members would see.",
     "v5.2.0 Natural wording engine added: stake/spend/use/got/have/budget/put wording now triggers Bet Builder regardless of word order.",
@@ -2990,7 +2991,7 @@ def build_help_message():
         "/settings - Show settings\n"
         "/chatid - Show chat/topic ID\n"
         "/storage - Show local storage status\n"
-        "/versionupdate - Post member update\n"
+        "/versionupdate - Post admin version update to Testing\n"
         "/morning - Test morning message\n\n"
         "📌 <b>Automatic Routine</b>\n"
         "07:30 UK - Morning message\n"
@@ -5055,14 +5056,15 @@ def build_helpadmin_message():
     return "\n".join([
         "👑 <b>THE BLACK BOOK ADMIN</b>", "",
         "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
-        "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/marketsfootball tomorrow", "/findspecials tomorrow", "/forcespecials tomorrow", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
+        "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
+        "<b>Specials Diagnostics</b>", "/marketsfootball tomorrow", "/discovermarkets tomorrow", "/findspecials tomorrow", "/forcespecials tomorrow", "",
         "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/settle BB-YYYYMMDD-001 won", "/resultcheck", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
     ])
 
 
 def build_help_message():
     return "\n".join([
-        "📚 <b>THE BLACK BOOK HELP</b>", "", "<b>Members</b>", "/record", "/results", "/openbets", "/history", "/monthly", "/stake 20 football today", "/challenge safe", "/myrecord", "/leaderboard", "", "<b>Specials</b>", "Ask: any specials today?", "", "<b>Football</b>", "/scanfootball tomorrow", "/previewfootball tomorrow", "/dailyacca tomorrow", "/showallfootball tomorrow", "", "<i>Official picks post in Football SVR. Accas post in Football Accas.</i>",
+        "📚 <b>THE BLACK BOOK HELP</b>", "", "<b>Members</b>", "/record", "/results", "/openbets", "/history", "/monthly", "/stake 20 football today", "/challenge safe", "/myrecord", "/leaderboard", "", "<b>Specials</b>", "Ask: any specials today?", "Ask: any goalscorers today?", "Ask: any cards or corners?", "", "<b>Football</b>", "/scanfootball tomorrow", "/previewfootball tomorrow", "/dailyacca tomorrow", "/showallfootball tomorrow", "", "<i>Official picks post in Football SVR. Accas post in Football Accas. Specials post in ⭐ Specials when they qualify.</i>",
     ])
 
 
@@ -6333,7 +6335,7 @@ def telegram_webhook_v41():
         lower_text = text.lower()
         command = text.split()[0]
         args_text = text[len(command):].strip()
-        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/forcespecials", "/reloadfixtures", "/settle", "/resultcheck", "/marketsfootball", "/findspecials", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
+        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/forcespecials", "/reloadfixtures", "/settle", "/resultcheck", "/marketsfootball", "/discovermarkets", "/findspecials", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
         if lower_text.startswith(admin_prefixes) and not is_admin_user(from_user_id):
             return jsonify({"ok": True, "ignored": "admin_only"}), 200
         tg_response = None
@@ -6389,15 +6391,14 @@ def telegram_webhook_v41():
             reply = build_daily_acca_message(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
             send_to_football_accas_topic(reply)
             tg_response = send_admin_reply("🎟 Test accas posted to Football Accas.")
-        elif lower_text.startswith("/marketsfootball") or lower_text.startswith("/marketcheck"):
+        elif lower_text.startswith("/marketsfootball") or lower_text.startswith("/marketcheck") or lower_text.startswith("/discovermarkets"):
             tg_response = send_admin_reply(build_marketsfootball_message(args_text or "today"))
         elif lower_text.startswith("/findspecials") or lower_text.startswith("/specialscheck"):
             tg_response = send_admin_reply(build_findspecials_message(args_text or "today"))
         elif lower_text.startswith("/forcespecials") or lower_text.startswith("/postspecials"):
             tg_response = send_admin_reply(force_specials_post(args_text or "today"))
         elif lower_text.startswith("/testspecials") or lower_text.startswith("/specialstest"):
-            send_to_specials_topic(build_specials_test_message())
-            tg_response = send_admin_reply("⭐ Test Special posted to Specials.")
+            tg_response = send_admin_reply(build_specials_test_message() + "\n\n<i>Testing only. Use /forcespecials tomorrow to post real qualifying Specials into ⭐ Specials.</i>")
         elif lower_text.startswith("/testfinalcall"):
             tg_response = send_admin_reply(build_test_final_call_card())
         elif lower_text.startswith("/testbetsclosed"):
