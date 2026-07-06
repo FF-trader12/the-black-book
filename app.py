@@ -26,6 +26,8 @@ ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
 VERSION = "THE BLACK BOOK v5.2.0"
 LATEST_CHANGES = [
+    "v5.2.2 Manual test commands now post realistic example cards to Testing instead of only status summaries.",
+    "v5.2.2 /testfinalcall and /testbetsclosed now show the actual card style members would see.",
     "v5.2.0 Natural wording engine added: stake/spend/use/got/have/budget/put wording now triggers Bet Builder regardless of word order.",
     "v5.2.0 Specials Engine added: alternative markets can now be assessed and posted into the Specials topic when they pass threshold.",
     "v5.2.0 Result checking foundation added: /resultcheck can now query The Odds API scores endpoint and auto-settle score-derived SVR picks.",
@@ -2220,6 +2222,104 @@ def build_bets_closed_message(event, setup):
         lines += ["🎯 <b>Official Pick</b>", pick["label"], compact_legs(pick["combo"]["leg_names"]), ""]
     lines += ["Results will be posted in:", "💰 Football Results", "", "📚 The Black Book", "Find The Edge."]
     return "\n".join(lines)
+
+
+# =========================
+# v5.2.2 Manual test/demo cards
+# =========================
+
+def demo_alert_event_and_setup():
+    """Return a realistic fixture/setup for admin test cards.
+    Uses stored fixtures when available, otherwise falls back to a safe demo fixture.
+    """
+    try:
+        store = load_fixture_store()
+        fixtures = list((store.get("fixtures") or {}).values())
+        fixtures.sort(key=lambda r: str(r.get("commence_time") or ""))
+        for record in fixtures:
+            setup = record_to_setup(record)
+            if setup.get("safe") or setup.get("value") or setup.get("risky"):
+                return record_to_event(record), setup, int(record.get("assessment_score", 88) or 88)
+    except Exception:
+        pass
+
+    demo_time = (now_utc() + timedelta(hours=3)).replace(minute=0, second=0, microsecond=0).isoformat()
+    event = {
+        "sport_key": "soccer_fifa_world_cup",
+        "sport_key_used": "soccer_fifa_world_cup",
+        "home_team": "Argentina",
+        "away_team": "Egypt",
+        "commence_time": demo_time,
+    }
+    setup = {
+        "safe": {"leg_names": ["Argentina To Win"], "odds": 1.40, "score": 86},
+        "value": {"leg_names": ["Argentina To Win", "Over 2.5 Goals"], "odds": 2.90, "score": 91},
+        "risky": None,
+        "best_combo_score": 91,
+    }
+    return event, setup, 93
+
+
+def build_test_preview_card():
+    event, setup, score = demo_alert_event_and_setup()
+    home = event.get("home_team", "Home")
+    away = event.get("away_team", "Away")
+    pick = choose_bot_pick(setup)
+    lines = [
+        "🧪 <b>TEST PREVIEW CARD</b>",
+        "",
+        "📚 <b>THE BLACK BOOK PREVIEW</b>",
+        "",
+        f"<b>{fixture_display(home, away)}</b>",
+        f"🕒 {kickoff_text(event.get('commence_time'))}",
+        f"🔥 Fixture Score: <b>{score}/100</b>",
+        "",
+        "━━━━━━━━━━━━━━",
+    ]
+    if setup.get("safe"):
+        lines += [premium_combo_card("🟢 <b>SAFE</b>", setup["safe"], 10), ""]
+    if setup.get("value"):
+        lines += [premium_combo_card("🟡 <b>VALUE ⭐</b>", setup["value"], 10), ""]
+    if setup.get("risky"):
+        lines += [premium_combo_card("🔴 <b>RISKY ⚠️</b>", setup["risky"], 3), ""]
+    if pick:
+        lines += ["🎯 <b>Current Bot Pick</b>", pick["label"], compact_legs(pick["combo"]["leg_names"]), f"<i>{pick['reason']}</i>"]
+    lines += ["", "━━━━━━━━━━━━━━", "This is a test example only.", "📚 The Black Book", "Find The Edge."]
+    return "\n".join(lines)
+
+
+def build_test_matchday_card():
+    event, setup, score = demo_alert_event_and_setup()
+    home = event.get("home_team", "Home")
+    away = event.get("away_team", "Away")
+    pick = choose_bot_pick(setup)
+    lines = [
+        "🧪 <b>TEST MATCH DAY CARD</b>",
+        "",
+        "🕛 <b>THE BLACK BOOK MATCH DAY UPDATE</b>",
+        "",
+        f"📅 Date: <b>{scan_date_label(london_today())}</b>",
+        "Fixtures checked: <b>1</b>",
+        "Active setups: <b>1</b>",
+        "",
+        "🔥 <b>Current Top Setup</b>",
+        f"<b>{fixture_display(home, away)}</b>",
+        f"Fixture: <b>{score}/100</b>",
+    ]
+    if pick:
+        lines += [f"🎯 BOT PICK: <b>{pick['label']}</b>", compact_legs(pick["combo"]["leg_names"]), ""]
+    lines += ["No unnecessary changes unless the data moves clearly.", "━━━━━━━━━━━━━━", "📚 The Black Book", "Find The Edge."]
+    return "\n".join(lines)
+
+
+def build_test_final_call_card():
+    event, setup, score = demo_alert_event_and_setup()
+    return "🧪 <b>TEST FINAL CALL CARD</b>\n\n" + build_final_call_message(event, setup, score)
+
+
+def build_test_bets_closed_card():
+    event, setup, score = demo_alert_event_and_setup()
+    return "🧪 <b>TEST BETS CLOSED CARD</b>\n\n" + build_bets_closed_message(event, setup)
 
 
 def run_tomorrow_preview():
@@ -4955,7 +5055,7 @@ def build_helpadmin_message():
     return "\n".join([
         "👑 <b>THE BLACK BOOK ADMIN</b>", "",
         "<b>Core</b>", "/helpadmin", "/chatid", "/settings", "/score", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/versionupdate", "",
-        "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
+        "<b>Manual Tests</b>", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/marketsfootball tomorrow", "/findspecials tomorrow", "/forcespecials tomorrow", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "",
         "<b>Maintenance</b>", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/settle BB-YYYYMMDD-001 won", "/resultcheck", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures",
     ])
 
@@ -5197,6 +5297,207 @@ def send_specials_from_scan(events):
         else:
             errors.append(getattr(response, "text", "special send failed"))
     return {"posted": posted, "candidates": len(candidates), "errors": errors}
+
+
+# =========================
+# v5.2.1 Specials diagnostics / market visibility
+# =========================
+
+def diagnostic_market_attempts():
+    core = ["h2h", "totals", "btts"]
+    extras = [m for m in SPECIAL_MARKET_ATTEMPTS if m not in core]
+    return core + extras
+
+
+def inspect_football_markets(target_date=None, sport_keys=None):
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    markets = diagnostic_market_attempts()
+    fixtures = {}
+    market_totals = {m: 0 for m in markets}
+    errors = []
+
+    for sport_key in sport_keys:
+        for market_name in markets:
+            try:
+                data = odds_api_get(
+                    f"/sports/{sport_key}/odds",
+                    params={
+                        "regions": ODDS_REGION,
+                        "markets": market_name,
+                        "oddsFormat": "decimal",
+                        "dateFormat": "iso",
+                    },
+                )
+                if not data:
+                    continue
+                for event in data:
+                    if not event_is_on_date(event, target_date):
+                        continue
+                    event_id = event.get("id") or f"{event.get('home_team')}|{event.get('away_team')}|{event.get('commence_time')}"
+                    row = fixtures.setdefault(event_id, {
+                        "home": event.get("home_team", "Home"),
+                        "away": event.get("away_team", "Away"),
+                        "kickoff": event.get("commence_time"),
+                        "sport_key": sport_key,
+                        "markets": {},
+                    })
+                    bm_count = 0
+                    outcome_count = 0
+                    for bookmaker in event.get("bookmakers", []) or []:
+                        found_bookmaker_market = False
+                        for market in bookmaker.get("markets", []) or []:
+                            if str(market.get("key") or "").lower() == market_name.lower():
+                                found_bookmaker_market = True
+                                outcome_count += len(market.get("outcomes", []) or [])
+                        if found_bookmaker_market:
+                            bm_count += 1
+                    if bm_count or outcome_count:
+                        row["markets"][market_name] = {
+                            "bookmakers": bm_count,
+                            "outcomes": outcome_count,
+                        }
+                        market_totals[market_name] += 1
+            except Exception as exc:
+                errors.append(f"{sport_key}/{market_name}: {clean_api_error(exc)}")
+
+    return {
+        "target_date": target_date,
+        "markets": markets,
+        "fixtures": list(fixtures.values()),
+        "market_totals": market_totals,
+        "errors": errors,
+    }
+
+
+def build_marketsfootball_message(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    report = inspect_football_markets(target_date, sport_keys)
+    fixtures = report.get("fixtures", [])
+    lines = [
+        "🧪 <b>THE BLACK BOOK MARKET CHECK</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Fixtures found: <b>{len(fixtures)}</b>",
+        "",
+        "<b>Markets requested</b>",
+        ", ".join(report.get("markets", [])),
+        "",
+        "<b>Market visibility</b>",
+    ]
+    totals = report.get("market_totals", {})
+    for market_name in report.get("markets", []):
+        count = totals.get(market_name, 0)
+        status = "✅" if count else "❌"
+        lines.append(f"{status} <code>{market_name}</code> — {count} fixture(s)")
+
+    lines.append("")
+    lines.append("<b>Fixture sample</b>")
+    if not fixtures:
+        lines.append("No fixtures returned for this date/league.")
+    else:
+        for row in fixtures[:8]:
+            market_bits = []
+            for name, info in sorted(row.get("markets", {}).items()):
+                market_bits.append(f"{name}({info.get('bookmakers',0)}b/{info.get('outcomes',0)}o)")
+            lines.append(
+                f"\n<b>{fixture_display(row.get('home'), row.get('away'))}</b>\n"
+                f"🕒 {kickoff_text(row.get('kickoff'))}\n"
+                f"Markets: {', '.join(market_bits) if market_bits else 'None'}"
+            )
+
+    errors = report.get("errors", [])
+    if errors:
+        lines.append("")
+        lines.append("<b>API notes</b>")
+        for err in errors[:10]:
+            lines.append(f"• {err}")
+    return "\n".join(lines)
+
+
+def build_findspecials_message(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    events, errors = fetch_football_odds(target_date, sport_keys)
+    candidates = find_special_candidates_from_events(events)
+
+    # Also inspect market visibility so we can tell the difference between no markets and low scores.
+    visibility = inspect_football_markets(target_date, sport_keys)
+    special_visibility = {
+        k: v for k, v in visibility.get("market_totals", {}).items()
+        if k in {m.lower() for m in SPECIAL_MARKET_ATTEMPTS}
+    }
+
+    lines = [
+        "⭐ <b>THE BLACK BOOK SPECIALS DIAGNOSTIC</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Fixtures checked: <b>{len(events or [])}</b>",
+        f"Specials threshold: <b>{SPECIALS_MIN_SCORE}/100</b>",
+        f"Max posts: <b>{SPECIALS_MAX_POSTS}</b>",
+        "",
+        "<b>Special markets checked</b>",
+    ]
+    for market_name in SPECIAL_MARKET_ATTEMPTS:
+        count = special_visibility.get(market_name.lower(), 0)
+        status = "✅" if count else "❌"
+        lines.append(f"{status} <code>{market_name}</code> — {count} fixture(s)")
+
+    lines.append("")
+    lines.append(f"Candidates above threshold: <b>{len(candidates)}</b>")
+
+    if candidates:
+        lines.append("")
+        lines.append("<b>Best candidates</b>")
+        for i, c in enumerate(candidates[:5], start=1):
+            lines.append(
+                f"\n<b>{i}. {c.get('selection')}</b>\n"
+                f"{fixture_display(c.get('home_team'), c.get('away_team'))}\n"
+                f"{c.get('type')} | {format_odds(c.get('best_price'))} | <b>{c.get('score')}/100</b>\n"
+                f"Bookmakers: {c.get('bookmaker_count', 0)} | Market: <code>{c.get('market_key')}</code>"
+            )
+        lines.append("")
+        lines.append("Use <code>/forcespecials today</code> or <code>/forcespecials tomorrow</code> to post qualifying candidates.")
+    else:
+        lines.append("")
+        lines.append("No Special reached the posting threshold.")
+        lines.append("This usually means one of three things:")
+        lines.append("• The market is not available for these fixtures.")
+        lines.append("• Odds are available but the score is below threshold.")
+        lines.append("• The bookmaker/outcome coverage is too thin.")
+
+    if errors or visibility.get("errors"):
+        lines.append("")
+        lines.append("<b>API notes</b>")
+        for err in (errors + visibility.get("errors", []))[:10]:
+            lines.append(f"• {err}")
+    return "\n".join(lines)
+
+
+def force_specials_post(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    events, errors = fetch_football_odds(target_date, sport_keys)
+    result = send_specials_from_scan(events)
+    lines = [
+        "⭐ <b>SPECIALS FORCE POST</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Fixtures checked: <b>{len(events or [])}</b>",
+        f"Candidates: <b>{result.get('candidates', 0)}</b>",
+        f"Posted: <b>{result.get('posted', 0)}</b>",
+    ]
+    all_errors = (errors or []) + result.get("errors", [])
+    if all_errors:
+        lines.append("")
+        lines.append("<b>Notes</b>")
+        for err in all_errors[:8]:
+            lines.append(f"• {err}")
+    if result.get("posted", 0) == 0:
+        lines.append("")
+        lines.append("Nothing posted. Run <code>/findspecials</code> to see why.")
+    return "\n".join(lines)
 
 
 def build_assistant_specials(from_user, target_date=None):
@@ -6032,7 +6333,7 @@ def telegram_webhook_v41():
         lower_text = text.lower()
         command = text.split()[0]
         args_text = text[len(command):].strip()
-        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/reloadfixtures", "/settle", "/resultcheck", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
+        admin_prefixes = ("/helpadmin", "/score", "/settings", "/chatid", "/versionupdate", "/storage", "/cache", "/schedulerstatus", "/ledgerstatus", "/clearcache", "/clearscheduler", "/clearledger", "/rebuildledger", "/forcepreview", "/forceaccas", "/forcesettle", "/forcespecials", "/reloadfixtures", "/settle", "/resultcheck", "/marketsfootball", "/findspecials", "/testmorning", "/testpreview", "/testaccas", "/testspecials", "/testfinalcall", "/testbetsclosed", "/testmatchday", "/testwelcome", "/routes", "/alerts", "/alertstatus", "/fixturestore", "/tomorrowpreview", "/matchdayupdate", "/morning", "/welcome")
         if lower_text.startswith(admin_prefixes) and not is_admin_user(from_user_id):
             return jsonify({"ok": True, "ignored": "admin_only"}), 200
         tg_response = None
@@ -6075,19 +6376,33 @@ def telegram_webhook_v41():
             tg_response = send_admin_reply(build_member_welcome_message("test member"))
         elif lower_text.startswith("/testmorning") or lower_text.startswith("/morning"):
             tg_response = send_admin_reply(build_morning_message())
-        elif lower_text.startswith("/testpreview") or lower_text.startswith("/forcepreview") or lower_text.startswith("/tomorrowpreview"):
+        elif lower_text.startswith("/testpreview"):
+            tg_response = send_admin_reply(build_test_preview_card())
+        elif lower_text.startswith("/forcepreview") or lower_text.startswith("/tomorrowpreview"):
             result = run_tomorrow_preview_stable(); tg_response = send_admin_reply(f"🌙 Tomorrow preview sent. Saved fixtures: {result.get('saved', 0)}")
-        elif lower_text.startswith("/testmatchday") or lower_text.startswith("/matchdayupdate"):
+        elif lower_text.startswith("/testmatchday"):
+            tg_response = send_admin_reply(build_test_matchday_card())
+        elif lower_text.startswith("/matchdayupdate"):
             result = run_matchday_update_stable(); tg_response = send_admin_reply(f"🕛 Match day update sent. Saved fixtures: {result.get('saved', 0)}")
         elif lower_text.startswith("/testaccas") or lower_text.startswith("/forceaccas"):
             target_date, _, sport_keys, league_key = parse_scan_args(args_text or "tomorrow")
             reply = build_daily_acca_message(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
             send_to_football_accas_topic(reply)
             tg_response = send_admin_reply("🎟 Test accas posted to Football Accas.")
+        elif lower_text.startswith("/marketsfootball") or lower_text.startswith("/marketcheck"):
+            tg_response = send_admin_reply(build_marketsfootball_message(args_text or "today"))
+        elif lower_text.startswith("/findspecials") or lower_text.startswith("/specialscheck"):
+            tg_response = send_admin_reply(build_findspecials_message(args_text or "today"))
+        elif lower_text.startswith("/forcespecials") or lower_text.startswith("/postspecials"):
+            tg_response = send_admin_reply(force_specials_post(args_text or "today"))
         elif lower_text.startswith("/testspecials") or lower_text.startswith("/specialstest"):
             send_to_specials_topic(build_specials_test_message())
             tg_response = send_admin_reply("⭐ Test Special posted to Specials.")
-        elif lower_text.startswith("/testfinalcall") or lower_text.startswith("/testbetsclosed") or lower_text.startswith("/alerts"):
+        elif lower_text.startswith("/testfinalcall"):
+            tg_response = send_admin_reply(build_test_final_call_card())
+        elif lower_text.startswith("/testbetsclosed"):
+            tg_response = send_admin_reply(build_test_bets_closed_card())
+        elif lower_text.startswith("/alerts") or lower_text.startswith("/alertstatus"):
             result = run_stored_fixture_alerts(); tg_response = send_admin_reply(f"🚨 Alerts checked. Final Call: {result.get('final_call_sent', 0)} | Bets Closed: {result.get('bets_closed_sent', 0)} | Checked: {result.get('checked', 0)}")
         elif lower_text.startswith("/schedulerstatus") or lower_text.startswith("/storage"):
             tg_response = send_admin_reply(build_scheduler_status_message())
