@@ -26,6 +26,9 @@ ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
 VERSION = "THE BLACK BOOK v5.2.0"
 LATEST_CHANGES = [
+    "v5.3.0 Odds API integration now follows the official v4 event flow: events -> event markets -> event odds for Specials diagnostics and posting.",
+    "v5.3.0 /findspecials automatically discovers markets before scoring candidates; /discovermarkets remains admin diagnostics only.",
+    "v5.3.0 Specials now use event-specific market keys returned by Odds API instead of guessed league-level market requests.",
     "v5.2.3 Specials command routing cleaned up: /testspecials now posts the foundation/test card into Testing only, and Specials discovery/posting commands are visible in help menus.",
     "v5.2.2 Manual test commands now post realistic example cards to Testing instead of only status summaries.",
     "v5.2.2 /testfinalcall and /testbetsclosed now show the actual card style members would see.",
@@ -6483,6 +6486,486 @@ def telegram_webhook_v41():
         except Exception:
             pass
         return jsonify({"ok": False, "error": str(e)}), 500
+
+
+
+
+# ============================================================
+# v5.3.0 Odds API event-market integration override
+# Official flow:
+# 1) /sports/{sport}/events
+# 2) /sports/{sport}/events/{eventId}/markets
+# 3) /sports/{sport}/events/{eventId}/odds with supported markets only
+# ============================================================
+
+EVENT_MARKET_REGIONS = os.environ.get("EVENT_MARKET_REGIONS", os.environ.get("SPECIALS_REGIONS", "us,uk")).strip() or ODDS_REGION
+EVENT_MARKET_CACHE_FILE = os.environ.get("EVENT_MARKET_CACHE_FILE", str(DATA_DIR / "event_markets_cache.json")) if "DATA_DIR" in globals() else os.environ.get("EVENT_MARKET_CACHE_FILE", "/tmp/the_black_book/event_markets_cache.json")
+EVENT_MARKET_CACHE_HOURS = float(os.environ.get("EVENT_MARKET_CACHE_HOURS", "2") or 2)
+EVENT_ODDS_CHUNK_SIZE = int(os.environ.get("EVENT_ODDS_CHUNK_SIZE", "8") or 8)
+
+SVR_MARKET_KEYS = {
+    "h2h", "h2h_lay", "spreads", "alternate_spreads", "totals", "alternate_totals", "btts",
+    "draw_no_bet", "double_chance", "team_totals", "alternate_team_totals", "outrights"
+}
+
+SPECIAL_MARKET_KEY_HINTS = (
+    "player", "scorer", "goal_scorer", "goalscorer", "anytime", "first_goal", "last_goal",
+    "shots", "shot", "sot", "assist", "assists", "corner", "corners", "card", "cards",
+    "booking", "bookings", "foul", "fouls"
+)
+
+
+def _read_json_file_safe(path, default):
+    try:
+        p = Path(path)
+        if not p.exists():
+            return default
+        return json.loads(p.read_text())
+    except Exception:
+        return default
+
+
+def _write_json_file_safe(path, data):
+    try:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(data, indent=2, default=str))
+        return True
+    except Exception:
+        return False
+
+
+def _chunks(items, size):
+    items = list(items or [])
+    size = max(1, int(size or 1))
+    for i in range(0, len(items), size):
+        yield items[i:i + size]
+
+
+def _date_bounds_utc(target_date):
+    if target_date is None:
+        target_date = london_today()
+    start = datetime(target_date.year, target_date.month, target_date.day, tzinfo=timezone.utc)
+    end = start + timedelta(days=1)
+    return start.isoformat().replace("+00:00", "Z"), end.isoformat().replace("+00:00", "Z")
+
+
+def get_events_for_date_event_api(target_date=None, sport_keys=None):
+    """Fetch fixtures using the official /events endpoint. This endpoint has no odds and does not count against quota."""
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    start_iso, end_iso = _date_bounds_utc(target_date)
+    events = []
+    errors = []
+    seen = set()
+    for sport_key in sport_keys:
+        try:
+            data = odds_api_get(
+                f"/sports/{sport_key}/events",
+                params={
+                    "dateFormat": "iso",
+                    "commenceTimeFrom": start_iso,
+                    "commenceTimeTo": end_iso,
+                },
+            ) or []
+            for event in data:
+                if not event_is_on_date(event, target_date):
+                    continue
+                event_id = event.get("id") or f"{sport_key}|{event.get('home_team')}|{event.get('away_team')}|{event.get('commence_time')}"
+                key = (sport_key, event_id)
+                if key in seen:
+                    continue
+                seen.add(key)
+                event["sport_key_used"] = sport_key
+                event["sport_key"] = event.get("sport_key") or sport_key
+                events.append(event)
+        except Exception as exc:
+            errors.append(f"{sport_key}/events: {clean_api_error(exc)}")
+    events.sort(key=lambda e: str(e.get("commence_time") or ""))
+    return events, errors
+
+
+def extract_market_keys_from_market_response(market_response):
+    keys = set()
+    bookmaker_counts = {}
+    for bookmaker in (market_response or {}).get("bookmakers", []) or []:
+        for market in bookmaker.get("markets", []) or []:
+            key = str(market.get("key") or "").strip().lower()
+            if not key:
+                continue
+            keys.add(key)
+            bookmaker_counts[key] = bookmaker_counts.get(key, 0) + 1
+    return sorted(keys), bookmaker_counts
+
+
+def get_event_markets_event_api(sport_key, event_id, regions=None, use_cache=True):
+    """Discover market keys for one event using the official event markets endpoint."""
+    regions = (regions or EVENT_MARKET_REGIONS or ODDS_REGION).strip()
+    cache = _read_json_file_safe(EVENT_MARKET_CACHE_FILE, {})
+    cache_key = f"{sport_key}|{event_id}|{regions}"
+    if use_cache and cache_key in cache:
+        try:
+            saved_at = datetime.fromisoformat(str(cache[cache_key].get("saved_at")).replace("Z", "+00:00"))
+            if saved_at.tzinfo is None:
+                saved_at = saved_at.replace(tzinfo=timezone.utc)
+            age_hours = (now_utc() - saved_at.astimezone(timezone.utc)).total_seconds() / 3600
+            if age_hours <= EVENT_MARKET_CACHE_HOURS:
+                return cache[cache_key].get("markets", []), cache[cache_key].get("bookmaker_counts", {}), cache[cache_key].get("raw", {}), []
+        except Exception:
+            pass
+    try:
+        raw = odds_api_get(
+            f"/sports/{sport_key}/events/{event_id}/markets",
+            params={"regions": regions, "dateFormat": "iso"},
+        ) or {}
+        markets, counts = extract_market_keys_from_market_response(raw)
+        cache[cache_key] = {
+            "saved_at": now_utc().isoformat(),
+            "sport_key": sport_key,
+            "event_id": event_id,
+            "regions": regions,
+            "markets": markets,
+            "bookmaker_counts": counts,
+            "raw": raw,
+        }
+        _write_json_file_safe(EVENT_MARKET_CACHE_FILE, cache)
+        return markets, counts, raw, []
+    except Exception as exc:
+        return [], {}, {}, [f"{sport_key}/{event_id}/markets: {clean_api_error(exc)}"]
+
+
+def is_special_market_key(market_key):
+    key = str(market_key or "").lower()
+    if not key or key in SVR_MARKET_KEYS:
+        return False
+    return any(hint in key for hint in SPECIAL_MARKET_KEY_HINTS)
+
+
+def is_svr_market_key(market_key):
+    return str(market_key or "").lower() in SVR_MARKET_KEYS
+
+
+def fetch_event_odds_event_api(sport_key, event_id, market_keys, regions=None):
+    regions = (regions or EVENT_MARKET_REGIONS or ODDS_REGION).strip()
+    market_keys = [str(m).strip().lower() for m in (market_keys or []) if str(m).strip()]
+    if not market_keys:
+        return None, []
+    merged = None
+    errors = []
+    for batch in _chunks(market_keys, EVENT_ODDS_CHUNK_SIZE):
+        try:
+            data = odds_api_get(
+                f"/sports/{sport_key}/events/{event_id}/odds",
+                params={
+                    "regions": regions,
+                    "markets": ",".join(batch),
+                    "oddsFormat": "decimal",
+                    "dateFormat": "iso",
+                },
+            )
+            if not data:
+                continue
+            if merged is None:
+                merged = data
+            else:
+                merged.setdefault("bookmakers", [])
+                merged["bookmakers"].extend(data.get("bookmakers", []) or [])
+        except Exception as exc:
+            errors.append(f"{sport_key}/{event_id}/odds({','.join(batch)}): {clean_api_error(exc)}")
+    return merged, errors
+
+
+def candidate_selection_text_from_outcome(market_key, outcome):
+    key = str(market_key or "").lower()
+    name = str(outcome.get("name") or "").strip()
+    desc = str(outcome.get("description") or "").strip()
+    point = outcome.get("point")
+    # Player-prop responses often use name=Over/Under and description=player.
+    if desc and name.lower() in ("over", "under"):
+        if point is not None:
+            return f"{desc} {name} {point}"
+        return f"{desc} {name}"
+    if desc and desc.lower() not in name.lower():
+        if point is not None:
+            return f"{desc} — {name} {point}"
+        return f"{desc} — {name}"
+    if point is not None and name.lower() in ("over", "under"):
+        return f"{name} {point}"
+    return name or desc or key
+
+
+def find_special_candidates_from_event_odds(events, max_candidates=None):
+    """Discover event markets first, then fetch only supported special markets and score them."""
+    max_candidates = max_candidates or SPECIALS_MAX_POSTS
+    candidates = []
+    errors = []
+    diagnostics = []
+    for base_event in events or []:
+        sport_key = base_event.get("sport_key_used") or base_event.get("sport_key") or ""
+        event_id = base_event.get("id")
+        if not sport_key or not event_id:
+            continue
+        home = base_event.get("home_team", "Home")
+        away = base_event.get("away_team", "Away")
+        markets, market_counts, _raw, market_errors = get_event_markets_event_api(sport_key, event_id)
+        errors.extend(market_errors)
+        special_markets = [m for m in markets if is_special_market_key(m)]
+        svr_markets = [m for m in markets if is_svr_market_key(m)]
+        diagnostics.append({
+            "event": base_event,
+            "sport_key": sport_key,
+            "event_id": event_id,
+            "markets": markets,
+            "special_markets": special_markets,
+            "svr_markets": svr_markets,
+            "market_counts": market_counts,
+        })
+        if not special_markets:
+            continue
+        event_odds, odds_errors = fetch_event_odds_event_api(sport_key, event_id, special_markets)
+        errors.extend(odds_errors)
+        if not event_odds:
+            continue
+        fixture = f"{home} vs {away}"
+        by_key = {}
+        for bookmaker in event_odds.get("bookmakers", []) or []:
+            book_title = bookmaker.get("title", bookmaker.get("key", "Bookmaker"))
+            for market in bookmaker.get("markets", []) or []:
+                market_key = str(market.get("key") or "").lower()
+                if market_key not in special_markets:
+                    continue
+                for outcome in market.get("outcomes", []) or []:
+                    price = safe_float(outcome.get("price"))
+                    if price is None or price <= 1:
+                        continue
+                    selection = candidate_selection_text_from_outcome(market_key, outcome)
+                    if not selection:
+                        continue
+                    selection_key = (event_id, market_key, selection)
+                    rec = by_key.setdefault(selection_key, {
+                        "event": base_event,
+                        "event_id": event_id,
+                        "fixture": fixture,
+                        "home_team": home,
+                        "away_team": away,
+                        "kickoff_time": base_event.get("commence_time"),
+                        "sport_key": sport_key,
+                        "market_key": market_key,
+                        "selection": selection,
+                        "best_price": price,
+                        "bookmakers": set(),
+                        "best_bookmaker": book_title,
+                    })
+                    rec["bookmakers"].add(book_title)
+                    if price > rec.get("best_price", 0):
+                        rec["best_price"] = price
+                        rec["best_bookmaker"] = book_title
+        for rec in by_key.values():
+            bookmaker_count = len(rec.get("bookmakers", []))
+            score, reasons = score_special_candidate(rec.get("best_price"), bookmaker_count, rec.get("market_key"), rec.get("selection"))
+            rec["score"] = score
+            rec["reasons"] = reasons
+            rec["bookmaker_count"] = bookmaker_count
+            rec["type"] = special_type_for_market(rec.get("market_key"), rec.get("selection"))
+            candidates.append(rec)
+    candidates.sort(key=lambda r: (int(r.get("score", 0)), int(r.get("bookmaker_count", 0)), float(r.get("best_price", 0))), reverse=True)
+    return candidates[:max_candidates], diagnostics, errors
+
+
+def inspect_football_markets(target_date=None, sport_keys=None):
+    """v5.3 override: inspect via official Events -> Event Markets flow."""
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    events, event_errors = get_events_for_date_event_api(target_date, sport_keys)
+    fixtures = []
+    market_totals = {}
+    errors = list(event_errors or [])
+    for event in events:
+        sport_key = event.get("sport_key_used") or event.get("sport_key")
+        event_id = event.get("id")
+        markets, counts, _raw, market_errors = get_event_markets_event_api(sport_key, event_id)
+        errors.extend(market_errors)
+        for m in markets:
+            market_totals[m] = market_totals.get(m, 0) + 1
+        fixtures.append({
+            "event_id": event_id,
+            "home": event.get("home_team", "Home"),
+            "away": event.get("away_team", "Away"),
+            "kickoff": event.get("commence_time"),
+            "sport_key": sport_key,
+            "markets": {m: {"bookmakers": int(counts.get(m, 0)), "outcomes": 0} for m in markets},
+            "svr_markets": [m for m in markets if is_svr_market_key(m)],
+            "special_markets": [m for m in markets if is_special_market_key(m)],
+        })
+    all_markets = sorted(market_totals.keys())
+    return {
+        "target_date": target_date,
+        "markets": all_markets,
+        "fixtures": fixtures,
+        "market_totals": market_totals,
+        "errors": errors,
+        "event_flow": True,
+        "regions": EVENT_MARKET_REGIONS,
+    }
+
+
+def build_marketsfootball_message(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    report = inspect_football_markets(target_date, sport_keys)
+    fixtures = report.get("fixtures", [])
+    lines = [
+        "🔍 <b>THE BLACK BOOK EVENT MARKET DISCOVERY</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Regions: <code>{report.get('regions', EVENT_MARKET_REGIONS)}</code>",
+        f"Events found: <b>{len(fixtures)}</b>",
+        "",
+        "<i>Using official Odds API flow: events → event markets → event odds.</i>",
+        "",
+        "<b>Markets discovered across events</b>",
+    ]
+    totals = report.get("market_totals", {})
+    if not totals:
+        lines.append("No event markets discovered for this date/league.")
+    else:
+        for market_name, count in sorted(totals.items(), key=lambda item: (-item[1], item[0]))[:40]:
+            tag = "⭐" if is_special_market_key(market_name) else ("⚽" if is_svr_market_key(market_name) else "•")
+            lines.append(f"{tag} <code>{market_name}</code> — {count} event(s)")
+    lines.append("")
+    lines.append("<b>Fixture sample</b>")
+    if not fixtures:
+        lines.append("No fixtures returned by the /events endpoint.")
+    else:
+        for row in fixtures[:8]:
+            special_bits = row.get("special_markets", [])[:8]
+            svr_bits = row.get("svr_markets", [])[:8]
+            all_count = len(row.get("markets", {}))
+            lines.append(
+                f"\n<b>{fixture_display(row.get('home'), row.get('away'))}</b>\n"
+                f"🕒 {kickoff_text(row.get('kickoff'))}\n"
+                f"🆔 <code>{row.get('event_id')}</code>\n"
+                f"Markets: <b>{all_count}</b>\n"
+                f"⚽ SVR: {', '.join(svr_bits) if svr_bits else 'None'}\n"
+                f"⭐ Specials: {', '.join(special_bits) if special_bits else 'None seen yet'}"
+            )
+    errors = report.get("errors", [])
+    if errors:
+        lines.append("")
+        lines.append("<b>API notes</b>")
+        for err in errors[:12]:
+            lines.append(f"• {err}")
+    return "\n".join(lines)
+
+
+def build_findspecials_message(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    events, event_errors = get_events_for_date_event_api(target_date, sport_keys)
+    candidates, diagnostics, errors = find_special_candidates_from_event_odds(events, max_candidates=10)
+    above = [c for c in candidates if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE]
+    discovered_specials = sorted({m for d in diagnostics for m in d.get("special_markets", [])})
+    discovered_svr = sorted({m for d in diagnostics for m in d.get("svr_markets", [])})
+    total_markets = sorted({m for d in diagnostics for m in d.get("markets", [])})
+    lines = [
+        "⭐ <b>THE BLACK BOOK SPECIALS DIAGNOSTIC</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Regions: <code>{EVENT_MARKET_REGIONS}</code>",
+        f"Events checked: <b>{len(events or [])}</b>",
+        f"Specials threshold: <b>{SPECIALS_MIN_SCORE}/100</b>",
+        "",
+        "<b>Automatic flow</b>",
+        "1️⃣ Events loaded",
+        "2️⃣ Event markets discovered",
+        "3️⃣ Supported Special markets fetched",
+        "4️⃣ Candidates scored",
+        "",
+        f"Markets discovered: <b>{len(total_markets)}</b>",
+        f"⚽ SVR-capable: {', '.join(discovered_svr[:12]) if discovered_svr else 'None'}",
+        f"⭐ Specials-capable: {', '.join(discovered_specials[:12]) if discovered_specials else 'None seen yet'}",
+        "",
+        f"Candidates found: <b>{len(candidates)}</b>",
+        f"Candidates above threshold: <b>{len(above)}</b>",
+    ]
+    if diagnostics:
+        lines.append("")
+        lines.append("<b>Event coverage</b>")
+        for d in diagnostics[:6]:
+            event = d.get("event", {})
+            lines.append(
+                f"\n<b>{fixture_display(event.get('home_team'), event.get('away_team'))}</b>\n"
+                f"🕒 {kickoff_text(event.get('commence_time'))}\n"
+                f"Markets: <b>{len(d.get('markets', []))}</b> | Specials: <b>{len(d.get('special_markets', []))}</b>"
+            )
+    if candidates:
+        lines.append("")
+        lines.append("<b>Best candidates</b>")
+        for i, c in enumerate(candidates[:5], start=1):
+            status = "✅ qualifies" if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE else "below threshold"
+            lines.append(
+                f"\n<b>{i}. {c.get('selection')}</b>\n"
+                f"{fixture_display(c.get('home_team'), c.get('away_team'))}\n"
+                f"{c.get('type')} | {format_odds(c.get('best_price'))} | <b>{c.get('score')}/100</b> — {status}\n"
+                f"Bookmakers: {c.get('bookmaker_count', 0)} | Market: <code>{c.get('market_key')}</code>"
+            )
+        lines.append("")
+        lines.append("Use <code>/forcespecials today</code> or <code>/forcespecials tomorrow</code> to post qualifying candidates.")
+    else:
+        lines.append("")
+        lines.append("No Special candidates were found from the event-specific markets.")
+        lines.append("If Specials-capable is empty, the API has not exposed alternative markets for these fixtures/regions yet.")
+    all_errors = (event_errors or []) + (errors or [])
+    if all_errors:
+        lines.append("")
+        lines.append("<b>API notes</b>")
+        for err in all_errors[:12]:
+            lines.append(f"• {err}")
+    return "\n".join(lines)
+
+
+def send_specials_from_scan(events):
+    """v5.3 override: post Specials using event-specific discovered markets."""
+    if not SPECIALS_ENABLED:
+        return {"posted": 0, "candidates": 0, "errors": []}
+    candidates, _diagnostics, errors = find_special_candidates_from_event_odds(events, max_candidates=max(1, SPECIALS_MAX_POSTS * 3))
+    qualifying = [c for c in candidates if int(c.get("score", 0)) >= SPECIALS_MIN_SCORE]
+    posted = 0
+    send_errors = []
+    for candidate in qualifying[:max(1, SPECIALS_MAX_POSTS)]:
+        response = send_to_specials_topic(build_special_card(candidate))
+        if getattr(response, "status_code", 500) == 200:
+            posted += 1
+        else:
+            send_errors.append(getattr(response, "text", "special send failed"))
+    return {"posted": posted, "candidates": len(qualifying), "errors": (errors or []) + send_errors}
+
+
+def force_specials_post(args_text=""):
+    target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+    events, event_errors = get_events_for_date_event_api(target_date, sport_keys)
+    result = send_specials_from_scan(events)
+    lines = [
+        "⭐ <b>SPECIALS FORCE POST</b>",
+        "",
+        f"Date: <b>{scan_date_label(target_date)}</b>",
+        f"League: <b>{league_display_name(league_key)}</b>",
+        f"Events checked: <b>{len(events or [])}</b>",
+        f"Qualifying candidates: <b>{result.get('candidates', 0)}</b>",
+        f"Posted: <b>{result.get('posted', 0)}</b>",
+        "",
+        "<i>Uses event-specific market discovery before posting.</i>",
+    ]
+    all_errors = (event_errors or []) + result.get("errors", [])
+    if all_errors:
+        lines.append("")
+        lines.append("<b>Notes</b>")
+        for err in all_errors[:10]:
+            lines.append(f"• {err}")
+    if result.get("posted", 0) == 0:
+        lines.append("")
+        lines.append("Nothing posted. Run <code>/findspecials</code> to see discovered markets and candidate scores.")
+    return "\n".join(lines)
 
 
 # Replace the original webhook with the v5.0 controller built on v4.1.0.
