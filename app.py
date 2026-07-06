@@ -8970,6 +8970,261 @@ except Exception:
     pass
 
 
+# ============================================================
+# v5.3.2f ACCA RECOGNITION + ACCA POLLS PATCH
+# ------------------------------------------------------------
+# Fixes:
+# - Daily acca posts are stored in cache so the assistant recognises them.
+# - "what's the acca for tomorrow" reads the cached acca card first.
+# - Football Accas get their own Community Verdict poll.
+# - /dailyacca command is intercepted before older handlers so this patch is active.
+# - Still cache-first: no member chat answer triggers fresh Specials scans.
+# ============================================================
+
+try:
+    VERSION = "THE BLACK BOOK v5.3.2f"
+    LATEST_CHANGES.insert(0, "v5.3.2f Acca recognition and Acca polls: daily acca posts are cached, assistant replies can find them, and Football Accas receive a poll.")
+except Exception:
+    pass
+
+
+def _bb532f_date_key(target_date=None):
+    try:
+        return (target_date or london_today()).isoformat()
+    except Exception:
+        return str(target_date or london_today())
+
+
+def _bb532f_cache_state():
+    cache = load_cache_state()
+    if not isinstance(cache, dict):
+        cache = {}
+    return cache
+
+
+def remember_daily_acca_card(target_date=None, message_text="", league_key=None, message_id=None, posted=True):
+    """Store the exact Daily Acca card so assistant/member checks don't say none logged."""
+    cache = _bb532f_cache_state()
+    bb = cache.setdefault("v532f", {})
+    accas = bb.setdefault("daily_accas", {})
+    key = _bb532f_date_key(target_date)
+    accas[key] = {
+        "saved_at": now_utc().isoformat(),
+        "target_date": key,
+        "league_key": league_key or "default",
+        "message": str(message_text or ""),
+        "message_id": message_id,
+        "posted": bool(posted),
+        "topic": "football_accas",
+    }
+    save_cache_state(cache)
+    return accas[key]
+
+
+def get_cached_daily_acca_card(target_date=None):
+    cache = _bb532f_cache_state()
+    key = _bb532f_date_key(target_date)
+    return (((cache.get("v532f") or {}).get("daily_accas") or {}).get(key))
+
+
+def daily_acca_card_has_sections(message_text):
+    text = str(message_text or "").lower()
+    sections = []
+    if "safe acca" in text:
+        sections.append("SAFE ACCA")
+    if "value acca" in text:
+        sections.append("VALUE ACCA")
+    if "risky acca" in text:
+        sections.append("RISKY ACCA")
+    return sections
+
+
+def send_acca_challenge_poll(target_date=None, reply_to_message_id=None, message_text=""):
+    """Send an Acca-specific poll in Football Accas and remember it for challenge votes."""
+    sections = daily_acca_card_has_sections(message_text)
+    if not sections:
+        sections = ["SAFE ACCA", "VALUE ACCA", "RISKY ACCA"]
+
+    options = []
+    option_categories = []
+    for section in sections:
+        if section == "SAFE ACCA":
+            options.append("🟢 Safe Acca")
+            option_categories.append("SAFE_ACCA")
+        elif section == "VALUE ACCA":
+            options.append("🟡 Value Acca")
+            option_categories.append("VALUE_ACCA")
+        elif section == "RISKY ACCA":
+            options.append("🔴 Risky Acca")
+            option_categories.append("RISKY_ACCA")
+    options.append("👀 Watching only")
+    option_categories.append("WATCHING")
+
+    question = f"🎟️ Acca Verdict — {scan_date_label(target_date or london_today())}: what are you backing?"
+    response = send_telegram_poll(
+        FOOTBALL_CHAT_ID,
+        question,
+        options,
+        thread_id=FOOTBALL_ACCAS_TOPIC_ID,
+        is_anonymous=False,
+        reply_to_message_id=reply_to_message_id,
+    )
+    try:
+        if getattr(response, "status_code", 500) == 200:
+            poll_id = ((response.json().get("result") or {}).get("poll") or {}).get("id")
+            remember_challenge_poll(
+                poll_id,
+                target_date or london_today(),
+                source="football_accas",
+                fixture_key=f"acca|{_bb532f_date_key(target_date)}",
+                fixture=f"Daily Accas {scan_date_label(target_date or london_today())}",
+                options=options,
+                option_categories=option_categories,
+                bot_pick_category=option_categories[0] if option_categories else None,
+            )
+    except Exception:
+        pass
+    return response
+
+
+def send_daily_acca_to_topic_with_cache_and_poll(target_date=None, sport_keys=None, league_key=None):
+    """Build, post, cache and poll the daily acca card."""
+    target_date = target_date or london_today()
+    message = build_daily_acca_message(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+    response = send_to_football_accas_topic(message)
+    message_id = None
+    try:
+        message_id = ((response.json().get("result") or {}).get("message_id"))
+    except Exception:
+        message_id = None
+    if getattr(response, "status_code", 500) == 200:
+        remember_daily_acca_card(target_date, message, league_key=league_key, message_id=message_id, posted=True)
+        try:
+            send_acca_challenge_poll(target_date, reply_to_message_id=message_id, message_text=message)
+        except Exception as exc:
+            try:
+                send_to_testing("⚠️ <b>Acca poll failed</b>\n\n" + clean_api_error(exc))
+            except Exception:
+                pass
+    return response, message
+
+
+def build_member_acca_summary(target_date=None):
+    """Override: cache-aware member summary after Daily Accas are posted."""
+    cached = get_cached_daily_acca_card(target_date)
+    date_label = scan_date_label(target_date or london_today())
+    if cached and cached.get("posted"):
+        return "\n".join([
+            "📚 <b>THE BLACK BOOK</b>",
+            "━━━━━━━━━━━━━━",
+            "",
+            "🎟️ <b>Daily Accas Updated</b>",
+            "━━━━━━━━━━━━━━",
+            "",
+            f"📅 Date: <b>{date_label}</b>",
+            "",
+            "Accas have been posted in ⚽ <b>Football Accas</b>.",
+            "I’ve also added the Acca Verdict poll underneath the card.",
+            "",
+            "<i>Ask me: what’s the acca today? / what’s the acca tomorrow?</i>",
+            "",
+            "<i>Find The Edge.</i>",
+        ])
+    return "\n".join([
+        "📚 <b>THE BLACK BOOK</b>",
+        "━━━━━━━━━━━━━━",
+        "",
+        "🎟️ <b>Acca Check</b>",
+        "━━━━━━━━━━━━━━",
+        "",
+        f"📅 Date: <b>{date_label}</b>",
+        "",
+        "No official acca is cached for that date yet.",
+        "Check ⚽ <b>Football Accas</b> once the daily accas are posted.",
+        "",
+        "<i>Find The Edge.</i>",
+    ])
+
+
+def build_assistant_acca(from_user, target_date=None):
+    """Override: assistant checks cached Daily Acca card before ledger."""
+    target_date = target_date or london_today()
+    cached = get_cached_daily_acca_card(target_date)
+    lines = [assistant_prefix(from_user), "🎟️ <b>Acca Check</b>", "━━━━━━━━━━━━━━", ""]
+    if cached and cached.get("message"):
+        lines.extend([
+            f"Yes — the Daily Accas are posted for <b>{scan_date_label(target_date)}</b>.",
+            "",
+            "📍 Full card is in ⚽ <b>Football Accas</b>.",
+            "🗳️ The Acca Verdict poll should be underneath the card.",
+            "",
+            "<b>BBIE Verdict</b>",
+            "Status: <b>Posted ✅</b>",
+        ])
+        return "\n".join(lines)
+
+    picks = [p for p in ledger_picks_for_date(target_date, include_all=False) if str(p.get("category", "")).upper() == "ACCA"]
+    if picks:
+        lines.append(f"There are <b>{len(picks)}</b> acca selections logged.")
+        for p in picks[-3:]:
+            lines.append("")
+            lines.append(format_pick_short(p))
+        lines.extend(["", "Accas are higher risk, so keep stakes smaller than singles."])
+    else:
+        lines.extend([
+            "No official acca is cached or logged for that date yet.",
+            "Check ⚽ <b>Football Accas</b> once the daily accas are posted.",
+        ])
+    return "\n".join(lines)
+
+
+_BB532F_PREVIOUS_TELEGRAM_WEBHOOK = app.view_functions.get("telegram_webhook", telegram_webhook_v532b)
+
+
+def telegram_webhook_v532f():
+    """Final command override for Daily Acca recognition/polls, then defer to v5.3.2b/e handlers."""
+    try:
+        update = request.get_json(force=True) or {}
+        poll_result = handle_challenge_poll_answer(update)
+        if poll_result is not None:
+            return jsonify(poll_result), 200
+        message = update.get("message") or update.get("edited_message")
+        if not message:
+            return _BB532F_PREVIOUS_TELEGRAM_WEBHOOK()
+        text = str(message.get("text", "") or "").strip()
+        if not text.startswith("/"):
+            return _BB532F_PREVIOUS_TELEGRAM_WEBHOOK()
+        lower_text = text.lower()
+        command = text.split()[0]
+        args_text = text[len(command):].strip()
+
+        if lower_text.startswith("/dailyaccatomorrow") or lower_text.startswith("/accatomorrow"):
+            target_date, _, sport_keys, league_key = parse_scan_args("tomorrow")
+            tg_response, _ = send_daily_acca_to_topic_with_cache_and_poll(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            member_response = send_to_members_chat(build_member_acca_summary(target_date))
+            return jsonify({"ok": getattr(tg_response, "status_code", 500) == 200, "member_status": getattr(member_response, "status_code", 500)}), 200
+
+        if lower_text.startswith("/dailyacca") or lower_text.startswith("/acca"):
+            target_date, _, sport_keys, league_key = parse_scan_args(args_text or "today")
+            tg_response, _ = send_daily_acca_to_topic_with_cache_and_poll(target_date=target_date, sport_keys=sport_keys, league_key=league_key)
+            member_response = send_to_members_chat(build_member_acca_summary(target_date))
+            return jsonify({"ok": getattr(tg_response, "status_code", 500) == 200, "member_status": getattr(member_response, "status_code", 500)}), 200
+
+        return _BB532F_PREVIOUS_TELEGRAM_WEBHOOK()
+    except Exception as e:
+        try:
+            send_to_testing("⚠️ <b>The Black Book</b>\n\nv5.3.2f acca handler error: " + str(e)[:300])
+        except Exception:
+            pass
+        return jsonify({"ok": False, "error": str(e)}), 500
+
+
+try:
+    app.view_functions["telegram_webhook"] = telegram_webhook_v532f
+except Exception:
+    pass
+
+
 if __name__ == "__main__":
     start_internal_scheduler()
     port = int(os.environ.get("PORT", "10000"))
