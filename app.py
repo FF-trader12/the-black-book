@@ -3204,6 +3204,9 @@ def markets_football_route():
 def telegram_webhook():
     try:
         update = request.get_json(force=True) or {}
+        poll_result = handle_challenge_poll_answer(update)
+        if poll_result is not None:
+            return jsonify(poll_result), 200
         welcome_result = handle_new_members(update)
         if welcome_result is not None:
             return jsonify(welcome_result), 200
@@ -4441,6 +4444,83 @@ def build_challenge_menu_message(target_date=None):
     return "\n".join(lines)
 
 
+CHALLENGE_POLL_OPTIONS = ["🟢 SAFE", "🟡 VALUE", "🔴 RISKY", "⚪ NO BET"]
+
+
+def send_telegram_poll(chat_id, question, options, thread_id=None, is_anonymous=False):
+    payload = {
+        "chat_id": chat_id,
+        "question": question,
+        "options": options,
+        "is_anonymous": is_anonymous,
+        "allows_multiple_answers": False,
+    }
+    if thread_id is not None:
+        payload["message_thread_id"] = thread_id
+    return requests.post(api_url("sendPoll"), json=payload, timeout=20)
+
+
+def challenge_category_from_poll_option(option_id):
+    mapping = {0: "SAFE", 1: "VALUE", 2: "RISKY", 3: "NO BET"}
+    return mapping.get(int(option_id)) if option_id is not None else None
+
+
+def remember_challenge_poll(poll_id, target_date=None, source="svr_scan"):
+    if not poll_id:
+        return
+    target_date = target_date or london_today()
+    state = load_challenge_state()
+    polls = state.setdefault("polls", {})
+    polls[str(poll_id)] = {
+        "date": target_date.isoformat(),
+        "source": source,
+        "created_at": now_utc().isoformat(),
+    }
+    save_challenge_state(state)
+
+
+def send_daily_challenge_poll(target_date=None, route_name="football_svr"):
+    target_date = target_date or london_today()
+    question = f"📚 Daily Challenge — {scan_date_label(target_date)}\nWhich route are YOU backing?"
+    response = send_telegram_poll(
+        FOOTBALL_CHAT_ID,
+        question,
+        CHALLENGE_POLL_OPTIONS,
+        thread_id=route_topic(route_name),
+        is_anonymous=False,
+    )
+    try:
+        if response.status_code == 200:
+            poll_id = ((response.json().get("result") or {}).get("poll") or {}).get("id")
+            remember_challenge_poll(poll_id, target_date, source=route_name)
+    except Exception:
+        pass
+    return response
+
+
+def handle_challenge_poll_answer(update):
+    answer = update.get("poll_answer") or {}
+    if not answer:
+        return None
+    poll_id = str(answer.get("poll_id") or "")
+    option_ids = answer.get("option_ids") or []
+    if not poll_id or not option_ids:
+        return {"ok": True, "ignored": "empty_poll_answer"}
+    state = load_challenge_state()
+    poll_meta = state.get("polls", {}).get(poll_id)
+    if not poll_meta:
+        return {"ok": True, "ignored": "unknown_poll"}
+    category = challenge_category_from_poll_option(option_ids[0])
+    if not category:
+        return {"ok": True, "ignored": "unknown_option"}
+    try:
+        target_date = datetime.fromisoformat(str(poll_meta.get("date"))).date()
+    except Exception:
+        target_date = london_today()
+    upsert_challenge_choice(answer.get("user") or {}, category, target_date)
+    return {"ok": True, "challenge_vote_saved": True, "category": category}
+
+
 def settle_pick_by_id(pick_id, status, result_text=""):
     status = str(status or "").lower().strip()
     if status not in {"won", "lost", "void", "postponed", "pending"}:
@@ -4755,6 +4835,10 @@ def run_football_scan(post_to_topic=True, target_date=None, sport_keys=None, lea
                     logged += 1
             else:
                 send_errors.append(response.text)
+        if setups:
+            poll_response = send_daily_challenge_poll(target_date or london_today(), route_name="football_svr")
+            if getattr(poll_response, "status_code", 500) != 200:
+                send_errors.append(getattr(poll_response, "text", "poll send failed"))
     summary = (
         "📖 <b>THE BLACK BOOK SCAN</b>\n\n"
         f"📅 Date: <b>{scan_date_label(target_date or london_today())}</b>\n"
@@ -4763,6 +4847,7 @@ def run_football_scan(post_to_topic=True, target_date=None, sport_keys=None, lea
         f"🔥 Setups: <b>{len(setups)}</b>\n"
         f"📤 Posted: <b>{posts_sent}</b>\n"
         f"📒 Logged: <b>{logged}</b>\n"
+        f"🗳️ Challenge Poll: <b>{'posted' if (post_to_topic and setups) else 'not posted'}</b>\n"
         f"⚙️ Score: <b>{get_score_threshold()}</b>\n\n"
     )
     if not setups:
@@ -5278,6 +5363,9 @@ def send_admin_reply(text):
 def telegram_webhook_v41():
     try:
         update = request.get_json(force=True) or {}
+        poll_result = handle_challenge_poll_answer(update)
+        if poll_result is not None:
+            return jsonify(poll_result), 200
         welcome_result = handle_new_members(update)
         if welcome_result is not None:
             return jsonify(welcome_result), 200
@@ -5334,7 +5422,8 @@ def telegram_webhook_v41():
             if cat:
                 tg_response = send_to_members_chat(build_challenge_choice_message(from_user, cat, london_today()))
             else:
-                tg_response = send_to_members_chat(build_challenge_menu_message(london_today()))
+                send_to_members_chat(build_challenge_menu_message(london_today()))
+                tg_response = send_daily_challenge_poll(london_today(), route_name="football_svr")
         elif lower_text.startswith("/myrecord") or lower_text.startswith("/mychallenge"):
             tg_response = send_to_performance_topic(build_myrecord_message(from_user))
         elif lower_text.startswith("/leaderboard"):
