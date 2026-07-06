@@ -8377,6 +8377,599 @@ def telegram_webhook_v532b():
 
 app.view_functions["telegram_webhook"] = telegram_webhook_v532b
 
+# ============================================================
+# v5.3.2c POLL RESTORE PATCH
+# ------------------------------------------------------------
+# Restores Community Verdict polls after official SVR cards while
+# keeping the v5.3.2b API-safety rules:
+# - /scanfootball remains cache-only.
+# - /scanfootball does not run Specials.
+# - Force refresh remains admin-only.
+# - Polls only post after official SVR cards that are actually posted.
+# - Polls are not posted for /preview, /showallfootball, /specials, or cache views.
+# ============================================================
+
+try:
+    VERSION = "THE BLACK BOOK v5.3.2c"
+    LATEST_CHANGES.insert(0, "v5.3.2c Community Verdict polls restored for cache-only SVR posts without re-enabling Specials/API-heavy scan behaviour.")
+except Exception:
+    pass
+
+
+def _bb532c_send_official_svr_card_with_poll(setup, target_date=None):
+    """Post one official SVR card, log it, then post the fixture-specific poll."""
+    result = {
+        "posted": False,
+        "logged": False,
+        "poll_sent": False,
+        "message_id": None,
+        "errors": [],
+    }
+
+    response = send_to_football_topic(setup.get("message", ""))
+    if getattr(response, "status_code", 500) != 200:
+        result["errors"].append(getattr(response, "text", "SVR card send failed"))
+        return result
+
+    result["posted"] = True
+
+    try:
+        result["message_id"] = ((response.json().get("result") or {}).get("message_id"))
+    except Exception:
+        result["message_id"] = None
+
+    # Keep ledger logging attached to official SVR posting, not scanning.
+    try:
+        rec = log_official_pick(
+            setup.get("event", {}),
+            setup.get("setup", {}),
+            setup.get("assessment_score", setup.get("score", 0)),
+            source="svr",
+            posted_topic="football_svr",
+            posted_message_id=result["message_id"],
+        )
+        result["logged"] = bool(rec)
+    except Exception as exc:
+        result["errors"].append("Ledger: " + clean_api_error(exc))
+
+    # Polls must mirror the actual card routes and stay in Football SVR.
+    try:
+        poll_response = send_fixture_challenge_poll(
+            setup,
+            target_date or london_today(),
+            route_name="football_svr",
+            reply_to_message_id=result["message_id"],
+        )
+        if getattr(poll_response, "status_code", 500) == 200:
+            result["poll_sent"] = True
+        else:
+            result["errors"].append(getattr(poll_response, "text", "Poll send failed"))
+    except Exception as exc:
+        result["errors"].append("Poll: " + clean_api_error(exc))
+
+    return result
+
+
+# Override v5.3.2b cache-only scan posting so polls are restored.
+def run_football_scan_cache_only(post_to_topic=True, target_date=None, sport_keys=None, league_key=None):
+    """Member-safe /scanfootball. Cache-only SVR, no Specials, with Community Verdict polls restored."""
+    setups, errors, scanned_count, source = scan_football_cache_only(target_date, sport_keys)
+    posts_sent = 0
+    polls_sent = 0
+    logged = 0
+    send_errors = []
+
+    if post_to_topic:
+        for setup in setups:
+            post_result = _bb532c_send_official_svr_card_with_poll(setup, target_date or london_today())
+            if post_result.get("posted"):
+                posts_sent += 1
+            if post_result.get("poll_sent"):
+                polls_sent += 1
+            if post_result.get("logged"):
+                logged += 1
+            send_errors.extend(post_result.get("errors") or [])
+
+    summary = (
+        "📖 <b>THE BLACK BOOK SCAN</b>\n\n"
+        f"📅 Date: <b>{scan_date_label(target_date or london_today())}</b>\n"
+        f"🏆 League: <b>{league_display_name(league_key)}</b>\n"
+        f"Source: <b>{source}</b>\n"
+        f"⚽ Fixtures: <b>{scanned_count}</b>\n"
+        f"🔥 SVR Setups: <b>{len(setups)}</b>\n"
+        f"📤 Posted: <b>{posts_sent}</b>\n"
+        f"📒 Logged: <b>{logged}</b>\n"
+        f"🗳️ Polls: <b>{polls_sent}</b>\n"
+        f"⚙️ Score: <b>{get_score_threshold()}</b>\n\n"
+        "<i>Cache-only: /scanfootball does not refresh fixtures, discover markets, or run Specials.</i>\n"
+    )
+    if not setups:
+        summary += "\nNo qualifying cached SVR setups found.\n"
+    if errors:
+        summary += "\n<b>Cache/API notes:</b>\n" + "\n".join([f"• {e}" for e in errors[:5]]) + "\n"
+    if send_errors:
+        summary += "\n<b>Telegram send errors:</b>\n" + "\n".join(send_errors[:5]) + "\n"
+
+    return {
+        "setups": setups,
+        "errors": errors,
+        "scanned_count": scanned_count,
+        "posts_sent": posts_sent,
+        "logged": logged,
+        "polls_sent": polls_sent,
+        "summary": summary,
+        "source": source,
+    }
+
+
+# Override admin force refresh too: refresh SVR cache, then post SVR cards with polls, still no Specials.
+def run_football_scan_force_refresh(post_to_topic=True, target_date=None, sport_keys=None, league_key=None):
+    """Admin-only SVR refresh. Posts SVR + polls, but never runs Specials."""
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    events, errors = refresh_football_cache(target_date, sport_keys)
+    result = run_football_scan_cache_only(
+        post_to_topic=post_to_topic,
+        target_date=target_date,
+        sport_keys=sport_keys,
+        league_key=league_key,
+    )
+    result["errors"] = (errors or []) + (result.get("errors") or [])
+    result["summary"] += "\n✅ <b>Admin force refresh completed for SVR only.</b>\n🗳️ Community Verdict polls restored.\n⭐ Specials were not run by this command. Use <code>/forcespecials</code> separately.\n"
+    return result
+
+
+# ============================================================
+# v5.3.2d Assistant Cache Grounding + Result Checking Clarity
+# Requirement:
+# - Conversational assistant checks live cached SVR first, then cached Specials,
+#   then ledger/history.
+# - No assistant reply should trigger an API scan.
+# - Stop duplicate assistant replies.
+# - Result checking remains admin/scheduler controlled and uses Odds API scores
+#   endpoint for settlement only, not normal member chats.
+# ============================================================
+
+try:
+    VERSION = "THE BLACK BOOK v5.3.2d"
+    LATEST_CHANGES.insert(0, "v5.3.2d Assistant Grounding: member questions now read cached SVR/Specials before ledger, duplicate replies are cooled down, and result checking is clarified.")
+except Exception:
+    pass
+
+ASSISTANT_REPLY_COOLDOWN_SECONDS = int(os.environ.get("ASSISTANT_REPLY_COOLDOWN_SECONDS", "12") or 12)
+ASSISTANT_DUPLICATE_CACHE = {}
+
+
+def _bb532d_candidate_combo_from_setup(setup):
+    if not setup:
+        return None
+    # For member chat, favour Value first because it is usually the actual Bot Pick,
+    # then Safe, then Risky. Full card still lives in Football SVR.
+    return setup.get("value") or setup.get("safe") or setup.get("risky")
+
+
+def _bb532d_combo_to_pick_like(scored, combo, label=None):
+    event = (scored or {}).get("event", {})
+    setup = (scored or {}).get("setup", {})
+    category = label or "VALUE"
+    if combo == setup.get("safe"):
+        category = "SAFE"
+    elif combo == setup.get("risky"):
+        category = "RISKY"
+    elif combo == setup.get("value"):
+        category = "VALUE"
+    fixture = f"{event.get('home_team', 'Home')} vs {event.get('away_team', 'Away')}"
+    odds = float((combo or {}).get("odds", 0) or 0)
+    return {
+        "selection": compact_legs((combo or {}).get("leg_names", [])) if combo else "Selection",
+        "fixture": fixture,
+        "category": category,
+        "odds_decimal": odds,
+        "odds_fractional": format_odds(odds) if odds else "N/A",
+        "fixture_score": int((scored or {}).get("assessment_score", (scored or {}).get("score", 0)) or 0),
+        "confidence_score": int((combo or {}).get("score", setup.get("best_combo_score", 0)) or 0),
+        "kickoff": kickoff_text(event.get("commence_time")),
+        "home_team": event.get("home_team"),
+        "away_team": event.get("away_team"),
+        "notes": "Cached SVR setup from today's Black Book analysis.",
+    }
+
+
+def cached_svr_picks_for_date(target_date=None, sport_keys=None):
+    """Read cached SVR setups only. Never calls The Odds API."""
+    target_date = target_date or london_today()
+    try:
+        setups, errors, scanned_count, source = scan_football_cache_only(target_date, sport_keys or FOOTBALL_SPORT_KEYS)
+    except Exception:
+        return [], ["cached SVR read failed"], 0, "error"
+    picks = []
+    for scored in setups or []:
+        setup = scored.get("setup", {})
+        for label, combo in (("SAFE", setup.get("safe")), ("VALUE", setup.get("value")), ("RISKY", setup.get("risky"))):
+            if combo:
+                picks.append(_bb532d_combo_to_pick_like(scored, combo, label=label))
+    # Deduplicate identical selections for the same fixture/category.
+    unique = {}
+    for p in picks:
+        key = (p.get("fixture"), p.get("category"), p.get("selection"))
+        if key not in unique or pick_strength(p) > pick_strength(unique[key]):
+            unique[key] = p
+    picks = list(unique.values())
+    picks.sort(key=pick_strength, reverse=True)
+    return picks, errors, scanned_count, source
+
+
+def best_cached_or_ledger_pick(target_date=None, category=None):
+    target_date = target_date or london_today()
+    cached, _, _, _ = cached_svr_picks_for_date(target_date)
+    if category:
+        cached = [p for p in cached if str(p.get("category", "")).upper() == str(category).upper()]
+    if cached:
+        return max(cached, key=pick_strength)
+    return best_ledger_pick(target_date, category=category)
+
+
+def all_cached_or_ledger_picks(target_date=None):
+    target_date = target_date or london_today()
+    cached, _, _, _ = cached_svr_picks_for_date(target_date)
+    if cached:
+        return cached, "cache"
+    return ledger_picks_for_date(target_date, include_all=False), "ledger"
+
+
+def cached_specials_summary_for_assistant(target_date=None, sport_keys=None):
+    target_date = target_date or london_today()
+    sport_keys = sport_keys or FOOTBALL_SPORT_KEYS
+    try:
+        key = _bb532_specials_cache_key(target_date, sport_keys)
+        cache, bucket = _bb532_cache_bucket("specials_analysis")
+        record = bucket.get(key) or {}
+    except Exception:
+        return None
+    combos = record.get("combos", []) or []
+    singles = record.get("singles", []) or []
+    qualifying_combos = [c for c in combos if int(c.get("score", 0) or 0) >= SPECIALS_COMBO_MIN_SCORE]
+    qualifying_singles = [c for c in singles if int(c.get("score", 0) or 0) >= SPECIALS_MIN_SCORE]
+    best = None
+    kind = None
+    if qualifying_combos:
+        best = sorted(qualifying_combos, key=lambda c: (int(c.get("score", 0) or 0), len(c.get("legs", []) or [])), reverse=True)[0]
+        kind = "Combo"
+    elif qualifying_singles:
+        best = sorted(qualifying_singles, key=lambda c: int(c.get("score", 0) or 0), reverse=True)[0]
+        kind = "Single"
+    if not best:
+        return {"ready": False, "record": record, "combo_count": len(qualifying_combos), "single_count": len(qualifying_singles)}
+    return {"ready": True, "kind": kind, "best": best, "record": record, "combo_count": len(qualifying_combos), "single_count": len(qualifying_singles)}
+
+
+def format_special_for_assistant(candidate, label="Best Special"):
+    if not candidate:
+        return "No cached Special is ready yet."
+    score = int(candidate.get("score", 0) or 0)
+    odds = candidate.get("odds") or candidate.get("best_price")
+    selection = candidate.get("selection") or "Special"
+    fixture = candidate.get("fixture")
+    if not fixture:
+        fixture = f"{candidate.get('home_team', 'Home')} vs {candidate.get('away_team', 'Away')}"
+    return "\n".join([
+        f"⭐ <b>{label}</b>",
+        f"<b>{selection}</b>",
+        f"<i>{fixture}</i>",
+        f"{format_odds(odds)} | {score}/100",
+    ])
+
+
+def build_assistant_today_summary(from_user, target_date=None):
+    target_date = target_date or london_today()
+    picks, source = all_cached_or_ledger_picks(target_date)
+    specials = cached_specials_summary_for_assistant(target_date)
+    best = max(picks, key=pick_strength, default=None)
+    lines = [assistant_prefix(from_user), f"📅 <b>{scan_date_label(target_date)}</b>", ""]
+
+    if picks:
+        lines.extend([
+            f"✅ We've got <b>{len(picks)}</b> Black Book SVR route{'s' if len(picks) != 1 else ''} available.",
+            f"Source: <b>{'live cache' if source == 'cache' else 'ledger'}</b>",
+            "",
+        ])
+        lines.extend([format_pick_premium(best, "Best Bet"), ""])
+        # Show quick category count so members know what exists without opening every topic.
+        counts = {}
+        for p in picks:
+            cat = str(p.get("category", "OTHER")).upper()
+            counts[cat] = counts.get(cat, 0) + 1
+        bits = []
+        for cat, emoji in (("SAFE", "🟢"), ("VALUE", "🟡"), ("RISKY", "🔴"), ("ACCA", "🎟️")):
+            if counts.get(cat):
+                bits.append(f"{emoji} {cat.title()}: {counts[cat]}")
+        if bits:
+            lines.extend([" | ".join(bits), ""])
+        if specials and specials.get("ready"):
+            lines.extend([format_special_for_assistant(specials.get("best"), "Top Special"), ""])
+        lines.extend([
+            "📍 Full SVR cards are in ⚽ <b>Football SVR</b>.",
+            "Ask me <i>why</i>, <i>best bet</i>, <i>safest</i>, or <i>split £20</i> and I'll break it down.",
+            "",
+            "<i>Find The Edge.</i>",
+        ])
+        return "\n".join(lines)
+
+    if specials and specials.get("ready"):
+        lines.extend([
+            "No SVR pick is cached yet, but there is a Specials card ready.",
+            "",
+            format_special_for_assistant(specials.get("best"), "Best Special"),
+            "",
+            "📍 Full card is in ⭐ <b>Specials</b>.",
+            "",
+            "<i>Find The Edge.</i>",
+        ])
+        return "\n".join(lines)
+
+    lines.extend([
+        "🧊 <b>Quiet day so far.</b>",
+        "",
+        "I can't see any cached SVR picks or cached Specials for this date yet.",
+        "No fresh API scan was triggered from this chat reply.",
+        "",
+        "📍 Check ⚽ <b>Football SVR</b> after the scheduled scan, or an admin can use <code>/forcefootball today</code>.",
+        "",
+        "<i>Find The Edge.</i>",
+    ])
+    return "\n".join(lines)
+
+
+def build_assistant_best_bet(from_user, target_date=None, category=None):
+    target_date = target_date or london_today()
+    p = best_cached_or_ledger_pick(target_date, category=category)
+    lines = [assistant_prefix(from_user), f"📅 <b>{scan_date_label(target_date)}</b>", ""]
+    if not p:
+        label = f"{category} " if category else ""
+        lines.extend([
+            f"No {label}pick is available in cache or ledger for that date yet.",
+            "I won't force an answer without Black Book data behind it.",
+            "",
+            "📍 Check ⚽ <b>Football SVR</b> once the scan has posted.",
+        ])
+        return "\n".join(lines)
+    title = "Best Bet"
+    if category == "SAFE":
+        title = "Safest Pick"
+    elif category == "VALUE":
+        title = "Best Value Pick"
+    elif category == "RISKY":
+        title = "Risky Pick"
+    lines.extend([
+        format_pick_premium(p, title),
+        "",
+        "<b>BBIE Verdict</b>",
+        f"Confidence: <b>{p.get('fixture_score', 0)}/100</b>",
+        f"Category: <b>{p.get('category')}</b>",
+        "Status: <b>Available from Black Book cache/ledger ✅</b>",
+    ])
+    return "\n".join(lines)
+
+
+def build_assistant_pick_explain(from_user, topic_name, target_date=None):
+    target_date = target_date or london_today()
+    category = "ACCA" if topic_name == "football_accas" else None
+    p = best_cached_or_ledger_pick(target_date, category=category) or best_cached_or_ledger_pick(target_date)
+    lines = [assistant_prefix(from_user), "🧠 <b>Quick Explanation</b>", ""]
+    if not p:
+        lines.extend([
+            "I can't explain a specific pick yet because there isn't a cached or logged pick for that date.",
+            "Once a selection is posted, I can explain the score, category, odds and confidence.",
+        ])
+        return "\n".join(lines)
+    lines.extend([
+        f"<b>{p.get('fixture')}</b>",
+        f"🎯 {p.get('selection')}",
+        f"Category: <b>{p.get('category')}</b>",
+        f"Odds: <b>{p.get('odds_fractional')}</b>",
+        f"Confidence: <b>{p.get('fixture_score', 0)}/100</b>",
+        "",
+        "I like it because it passed the Black Book threshold and ranked as one of the strongest available routes from the cached analysis.",
+        "It still carries normal football risk, so I wouldn't over-stake it.",
+        "",
+        "<b>BBIE Verdict</b>",
+        f"Status: <b>{'Published / cached ✅' if p else 'Not available ❌'}</b>",
+    ])
+    return "\n".join(lines)
+
+
+def build_assistant_specials(from_user, target_date=None):
+    target_date = target_date or london_today()
+    summary = cached_specials_summary_for_assistant(target_date)
+    lines = [assistant_prefix(from_user), "⭐ <b>Specials</b>", ""]
+    if summary and summary.get("ready"):
+        lines.extend([
+            format_special_for_assistant(summary.get("best"), "Best Specials Combo" if summary.get("kind") == "Combo" else "Best Special"),
+            "",
+            f"Combos ready: <b>{summary.get('combo_count', 0)}</b>",
+            f"Singles fallback: <b>{summary.get('single_count', 0)}</b>",
+            "",
+            "📍 Full card is in ⭐ <b>Specials</b>.",
+        ])
+    else:
+        lines.extend([
+            "No cached Specials combo is ready yet.",
+            "Specials are built by the scheduler or admin-only <code>/forcespecials</code> — member chat won't trigger a fresh API scan.",
+        ])
+    return "\n".join(lines)
+
+
+def build_result_checking_message():
+    result = auto_result_check_and_settle()
+    lines = [
+        "🧠 <b>THE BLACK BOOK RESULT CHECK</b>",
+        "",
+        f"Open picks checked: <b>{result.get('checked', 0)}</b>",
+        f"Auto-settled: <b>{result.get('settled', 0)}</b>",
+        "",
+    ]
+    if result.get("messages"):
+        lines.append("<b>Settlement Log</b>")
+        for msg in result.get("messages", [])[:10]:
+            lines.append(f"• {msg}")
+    else:
+        lines.append("No completed score-derived SVR picks were ready to settle yet.")
+    if result.get("errors"):
+        lines.append("")
+        lines.append("<b>API Notes</b>")
+        for err in result.get("errors", [])[:5]:
+            lines.append(f"• {err}")
+    lines.extend([
+        "",
+        "<b>How settlement works</b>",
+        "• Uses The Odds API scores endpoint.",
+        "• Matches by event ID first, then home/away/kickoff fallback.",
+        "• Auto-settles Team Win, Over/Under 2.5, BTTS and simple combos from those legs.",
+        "• Player shots, corners and cards need market-specific settlement later unless a reliable results source is added.",
+    ])
+    return "\n".join(lines)
+
+
+def _bb532d_duplicate_key(chat_id, user_id, text):
+    return f"{chat_id}|{user_id}|{normalise_ai_text(text)[:120]}"
+
+
+def handle_ai_assistant_message(chat_id, message, from_user):
+    text = str(message.get("text", "") or "").strip()
+    if (from_user or {}).get("is_bot"):
+        return None
+    if not assistant_should_respond(text, message):
+        return None
+    user_id = (from_user or {}).get("id")
+    key = _bb532d_duplicate_key(chat_id, user_id, text)
+    now_ts = time.time()
+    last_ts = float(ASSISTANT_DUPLICATE_CACHE.get(key, 0) or 0)
+    if now_ts - last_ts < ASSISTANT_REPLY_COOLDOWN_SECONDS:
+        return None
+    ASSISTANT_DUPLICATE_CACHE[key] = now_ts
+    # light cleanup so memory doesn't grow forever
+    for k, ts in list(ASSISTANT_DUPLICATE_CACHE.items())[:50]:
+        if now_ts - float(ts or 0) > 300:
+            ASSISTANT_DUPLICATE_CACHE.pop(k, None)
+    reply = build_assistant_reply(text, message, from_user)
+    thread_id = message.get("message_thread_id")
+    return send_telegram_message(chat_id, reply, thread_id=thread_id)
+
+
+# ============================================================
+# v5.3.2e FINAL ACTIVATION + BET BUILDER LANGUAGE PATCH
+# ------------------------------------------------------------
+# Important: previous generated file started Flask before later patches were
+# loaded. This final block sits before app.run so v5.3.2c/v5.3.2d patches
+# are active in production.
+# ============================================================
+
+try:
+    VERSION = "THE BLACK BOOK v5.3.2e"
+    LATEST_CHANGES.insert(0, "v5.3.2e Final activation fix: later cache, poll, assistant and result-check patches now load before Flask starts. Bet Builder natural wording parser hardened.")
+except Exception:
+    pass
+
+
+def parse_stake_command(args_text):
+    """Robust flexible stake parser.
+
+    Works for command and natural wording:
+    /stake 30 football today
+    /stake football today 30
+    stake 30 football today
+    split £20 today
+    I have 25 for football tomorrow
+    got 50 to spend tomorrow acca
+    put 10 on today
+    """
+    import re
+    raw = str(args_text or "").strip()
+    if not raw:
+        return None, "football", london_today(), True, False
+
+    text = raw.lower().replace("£", " £ ")
+
+    amount = None
+    amount_patterns = [
+        r"£\s*(\d+(?:\.\d+)?)",
+        r"\b(\d+(?:\.\d+)?)\s*(?:pound|pounds|quid)\b",
+        r"\b(?:stake|spend|split|use|budget|bankroll|put|got|have|invest|allocate|plan)\s*(?:of\s*)?(?:around\s*)?(\d+(?:\.\d+)?)\b",
+        r"\b(\d+(?:\.\d+)?)\b",
+    ]
+    for pat in amount_patterns:
+        m = re.search(pat, text, flags=re.I)
+        if m:
+            try:
+                amount = float(m.group(1))
+                break
+            except Exception:
+                pass
+
+    sport = "football"
+    include_svr = False
+    include_acca = False
+
+    sport_tokens = {"football", "footy", "soccer", "ball"}
+    svr_tokens = {"svr", "single", "singles", "pick", "picks", "selection", "selections", "safe", "value"}
+    acca_tokens = {"acca", "accas", "accumulator", "accumulators", "dailyacca", "dailyaccas"}
+    both_tokens = {"both", "all", "everything", "svracca", "svrandacca", "plus"}
+
+    tokens = [t.strip(" ,./!?;:") for t in text.split() if t.strip(" ,./!?;:")]
+    date_tokens = []
+    for token in tokens:
+        clean = token.replace("_", "").replace("-", "")
+        if clean in sport_tokens:
+            sport = "football"
+        elif clean in svr_tokens:
+            include_svr = True
+        elif clean in acca_tokens:
+            include_acca = True
+        elif clean in both_tokens:
+            include_svr = True
+            include_acca = True
+        elif clean in {"today", "todays", "tonight", "tomorrow", "tmr", "tmrw"} or re.match(r"^\d{1,2}[\.\-/]\d{1,2}([\.\-/]\d{2,4})?$", clean):
+            date_tokens.append(clean)
+
+    if "tonight" in text and not date_tokens:
+        date_tokens.append("today")
+
+    if not include_svr and not include_acca:
+        # Default remains SVR only, so members don't get forced into accas.
+        include_svr = True
+
+    date_text = " ".join(date_tokens).strip() or ("tomorrow" if any(x in text for x in ["tomorrow", "tmr", "tmrw"]) else "today")
+    target_date, _ = parse_scan_date(date_text)
+    return amount, sport, target_date, include_svr, include_acca
+
+
+def assistant_extract_money(text):
+    """Extract a stake amount from natural chat wording."""
+    import re
+    t = str(text or "")
+    patterns = [
+        r"£\s*(\d+(?:\.\d+)?)",
+        r"\b(\d+(?:\.\d+)?)\s*(?:pound|pounds|quid)\b",
+        r"\b(?:stake|spend|split|use|budget|bankroll|put|got|have|invest|allocate|plan)\s*(?:of\s*)?(?:around\s*)?(\d+(?:\.\d+)?)\b",
+    ]
+    for pat in patterns:
+        m = re.search(pat, t, flags=re.I)
+        if m:
+            try:
+                return float(m.group(1))
+            except Exception:
+                pass
+    return None
+
+
+# Make sure the active route is the command-safe v5.3.2b wrapper, which then
+# uses the latest globally-overridden assistant/stake/cache functions above.
+try:
+    app.view_functions["telegram_webhook"] = telegram_webhook_v532b
+except Exception:
+    pass
+
+
 if __name__ == "__main__":
     start_internal_scheduler()
     port = int(os.environ.get("PORT", "10000"))
