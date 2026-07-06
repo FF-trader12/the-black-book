@@ -10065,11 +10065,678 @@ def build_assistant_reply(text, message, from_user):
     return reply + debug
 
 
+
+
+# ==================================================
+# v5.5.0 BLACK BOOK CONVERSATION PLANNER
+# ==================================================
+# Adds a lightweight planning layer above v5.4 memory:
+# - Understand follow-ups like "what else" without repeating the last pick.
+# - Keep default replies short/opinion-led.
+# - Only give full reasoning when the user asks why/explain.
+# - Store discussed selections so the next reply moves the conversation forward.
+# - Keep results checking aligned with The Odds API v4 scores endpoint rules.
+
+try:
+    _v54_build_assistant_reply = build_assistant_reply
+except Exception:
+    _v54_build_assistant_reply = None
+
+
+def bbce_words(text):
+    return normalise_ai_text(text).split()
+
+
+def bbce_contains_any(text, phrases):
+    t = normalise_ai_text(text)
+    return any(p in t for p in phrases)
+
+
+def bbce_is_reason_request(text):
+    t = normalise_ai_text(text).strip()
+    return (
+        t in {"why", "why?", "explain", "explain it", "how come", "reason", "reasons"}
+        or bbce_contains_any(t, ["why do", "why this", "explain", "break down", "talk me through", "reasoning", "what makes"])
+    )
+
+
+def bbce_is_other_request(text):
+    t = normalise_ai_text(text)
+    return bbce_contains_any(t, [
+        "what other", "any other", "anything else", "any others", "other bets", "else is there",
+        "what else", "show others", "more bets", "another bet", "alternatives", "different bet"
+    ])
+
+
+def bbce_is_safe_request(text):
+    return bbce_contains_any(text, ["safe", "safest", "lower risk", "less risky", "banker", "cautious", "protect", "safer"])
+
+
+def bbce_is_avoid_request(text):
+    return bbce_contains_any(text, ["avoid", "stay away", "wouldnt touch", "wouldn't touch", "skip", "weakest", "worst", "not back"])
+
+
+def bbce_is_compare_request(text):
+    return bbce_contains_any(text, ["compare", "vs", "versus", "which one", "which would", "better", "value or safe", "safe or value"])
+
+
+def bbce_is_today_opinion(text):
+    return bbce_contains_any(text, ["what do you think", "thoughts", "view", "opinion", "fancy", "like today", "card look", "worth backing", "worth a play"])
+
+
+def bbce_pick_key(p):
+    return (str((p or {}).get("selection") or "").strip().lower() + "|" + str((p or {}).get("fixture") or "").strip().lower())
+
+
+def bbce_sorted_picks(target_date):
+    picks, source = all_cached_or_ledger_picks(target_date)
+    picks = [p for p in picks or [] if p]
+    picks.sort(key=pick_strength, reverse=True)
+    return picks, source
+
+
+def bbce_discussed_keys(ctx):
+    keys = set()
+    if not isinstance(ctx, dict):
+        return keys
+    if ctx.get("last_selection"):
+        keys.add((str(ctx.get("last_selection") or "").strip().lower() + "|" + str(ctx.get("last_fixture") or "").strip().lower()))
+    for item in ctx.get("discussed_picks", []) or []:
+        if isinstance(item, str) and item:
+            keys.add(item.lower())
+    return keys
+
+
+def bbce_update_discussed(chat_id, user_id, ctx, pick=None, intent=None, stage=None, target_date=None):
+    discussed = []
+    try:
+        discussed = list(ctx.get("discussed_picks", []) or []) if isinstance(ctx, dict) else []
+    except Exception:
+        discussed = []
+    if pick:
+        key = bbce_pick_key(pick)
+        if key and key not in discussed:
+            discussed.append(key)
+    discussed = discussed[-8:]
+    payload = memory_payload_from_pick(pick, intent=intent, target_date=target_date) if pick else {"last_intent": intent, "target_date": str(target_date or "")}
+    payload.update({"conversation_stage": stage or intent, "discussed_picks": discussed})
+    assistant_set_context(chat_id, user_id, payload)
+
+
+def bbce_pick_one_by_category(picks, category):
+    category = str(category or "").upper()
+    found = [p for p in picks if pick_category(p) == category]
+    return max(found, key=pick_strength, default=None)
+
+
+def bbce_format_short_pick(p, label=None):
+    if not p:
+        return ""
+    cat = pick_category(p)
+    emoji = {"SAFE":"🟢", "VALUE":"🟡", "RISKY":"🔴", "ACCA":"🎟️"}.get(cat, "📌")
+    title = label or cat.title()
+    return "\n".join([
+        f"{emoji} <b>{bb_escape(title)}</b>",
+        f"<b>{bb_escape(str(p.get('selection') or 'Selection'))}</b>",
+        f"<i>{bb_escape(str(p.get('fixture') or ''))}</i>",
+        f"{bb_escape(cat.title())} | {bb_escape(pick_odds_text(p))} | {pick_score(p)}/100",
+    ])
+
+
+def build_bbce_today_opinion(from_user, target_date=None, ctx=None):
+    target_date = target_date or london_today()
+    user = assistant_user_label(from_user)
+    picks, source = bbce_sorted_picks(target_date)
+    specials = cached_specials_summary_for_assistant(target_date)
+    acca = get_cached_acca_card(target_date) if "get_cached_acca_card" in globals() else None
+    best = picks[0] if picks else None
+    if not best:
+        return "\n".join([
+            f"{user}", "", "📚 <b>THE BLACK BOOK VIEW</b>", "",
+            "It looks quiet at the moment. I wouldn’t force anything just for action.", "",
+            "I can’t see a cached SVR pick for this date yet, and I won’t trigger a fresh scan from chat.", "",
+            "<b>My view:</b> wait for the official card or keep the bank protected.", "", "<i>Find The Edge.</i>"
+        ]), None
+    score = pick_score(best)
+    band, label, emoji = analyst_score_band(score)
+    cat = pick_category(best)
+    if score >= 90:
+        opener = "I like today’s card. It looks selective, but the main route is strong enough to take seriously."
+    elif score >= 80:
+        opener = "I like today’s card, but I wouldn’t go heavy. There’s a clear main angle, not a banker."
+    elif score >= 70:
+        opener = "It’s playable today, but I’d keep it measured rather than aggressive."
+    else:
+        opener = "I’m not overly excited by the card. I’d avoid forcing too much around it."
+    extras = []
+    safe = bbce_pick_one_by_category(picks, "SAFE")
+    value = bbce_pick_one_by_category(picks, "VALUE")
+    if safe and bbce_pick_key(safe) != bbce_pick_key(best):
+        extras.append("🟢 There is a safer route available if you want lower risk.")
+    if value and bbce_pick_key(value) != bbce_pick_key(best):
+        extras.append("🟡 There is also a Value angle if you want better odds.")
+    if acca and acca.get("message"):
+        extras.append("🎟️ There’s an acca card cached too, but I’d keep that as a small add-on.")
+    if specials and specials.get("ready"):
+        extras.append("⭐ Specials are available as the higher-variance option.")
+    return "\n".join([
+        f"{user}", "", "📚 <b>THE BLACK BOOK VIEW</b>", f"📅 <b>{scan_date_label(target_date)}</b>", "",
+        opener, "",
+        f"The main angle is <b>{bb_escape(str(best.get('selection') or 'Selection'))}</b>.",
+        f"<i>{bb_escape(str(best.get('fixture') or ''))}</i>",
+        f"{cat.title()} | {bb_escape(pick_odds_text(best))} | {score}/100", "",
+        "<b>My view:</b> playable, but stake according to the risk rather than the name of the team.",
+        *(extras[:2] + [""] if extras else [""]),
+        "Ask <i>why</i> if you want the deeper reasoning, or <i>what else?</i> if you want alternatives.",
+        "", "<i>Find The Edge.</i>"
+    ]), best
+
+
+def build_bbce_other_bets(from_user, target_date=None, ctx=None):
+    target_date = target_date or london_today()
+    user = assistant_user_label(from_user)
+    picks, source = bbce_sorted_picks(target_date)
+    discussed = bbce_discussed_keys(ctx or {})
+    remaining = [p for p in picks if bbce_pick_key(p) not in discussed]
+    # If everything is already discussed, show the best non-main option rather than repeating the same best bet.
+    if not remaining and picks:
+        last_key = next(iter(discussed), "") if discussed else ""
+        remaining = [p for p in picks if bbce_pick_key(p) != last_key] or picks[:1]
+    specials = cached_specials_summary_for_assistant(target_date)
+    acca = get_cached_acca_card(target_date) if "get_cached_acca_card" in globals() else None
+    if not remaining and not (acca and acca.get("message")) and not (specials and specials.get("ready")):
+        return "\n".join([
+            f"{user}", "", "📚 <b>Other Bets</b>", "",
+            "There isn’t much else I’d add right now.", "",
+            "The model hasn’t produced enough extra quality to justify spreading the stake thin.", "",
+            "<b>My view:</b> stick with the main route or wait for a cleaner card."
+        ]), None
+    lines = [f"{user}", "", "📚 <b>Other Bets</b>", "", "Yes — outside of the one we’ve already discussed, these are the other angles I’d look at:", ""]
+    for idx, p in enumerate(remaining[:3], start=1):
+        lines.append(bbce_format_short_pick(p, f"Option {idx}"))
+        lines.append("")
+    if acca and acca.get("message"):
+        lines.append("🎟️ There’s also an official acca cached, but I’d keep that smaller than singles.")
+    if specials and specials.get("ready"):
+        lines.append("⭐ Specials are available too — higher variance, small stake only.")
+    lines.extend(["", "<b>My view:</b> don’t spread too wide. Pick the angle that matches your risk level."])
+    return "\n".join(lines), (remaining[0] if remaining else None)
+
+
+def build_bbce_safe_view(from_user, target_date=None, ctx=None):
+    target_date = target_date or london_today()
+    user = assistant_user_label(from_user)
+    picks, _ = bbce_sorted_picks(target_date)
+    safe = bbce_pick_one_by_category(picks, "SAFE") or (picks[0] if picks else None)
+    if not safe:
+        return "\n".join([f"{user}", "", "🟢 <b>Safest Angle</b>", "", "I can’t see a cached safe route yet. I wouldn’t invent one from chat."]), None
+    return "\n".join([
+        f"{user}", "", "🟢 <b>Safest Angle</b>", "",
+        "If you want the lower-risk route, this is where I’d look first:", "",
+        bbce_format_short_pick(safe, "Safest Pick"), "",
+        "<b>My view:</b> better for cautious staking. It may not return as much, but it asks less of the game.",
+        "Ask <i>why</i> if you want the reasoning."
+    ]), safe
+
+
+def build_bbce_avoid_view(from_user, target_date=None, ctx=None):
+    target_date = target_date or london_today()
+    user = assistant_user_label(from_user)
+    picks, _ = bbce_sorted_picks(target_date)
+    risky = bbce_pick_one_by_category(picks, "RISKY")
+    weakest = min(picks, key=pick_strength, default=None)
+    target = risky or weakest
+    if not target:
+        return "\n".join([f"{user}", "", "⚠️ <b>Risk View</b>", "", "There isn’t enough cached data for me to say what I’d avoid yet."]), None
+    return "\n".join([
+        f"{user}", "", "⚠️ <b>Risk View</b>", "",
+        "The one I’d be most careful with is:", "",
+        bbce_format_short_pick(target, "Careful With This"), "",
+        "<b>My view:</b> I’m not saying it can’t land — just that it shouldn’t be the main stake. Keep it small or leave it if you want a cleaner day."
+    ]), target
+
+
+def build_bbce_compare_view(from_user, target_date=None, ctx=None):
+    target_date = target_date or london_today()
+    user = assistant_user_label(from_user)
+    picks, _ = bbce_sorted_picks(target_date)
+    safe = bbce_pick_one_by_category(picks, "SAFE")
+    value = bbce_pick_one_by_category(picks, "VALUE")
+    best = picks[0] if picks else None
+    if not safe and not value:
+        return build_bbce_today_opinion(from_user, target_date, ctx)
+    lines = [f"{user}", "", "⚖️ <b>Comparison View</b>", ""]
+    if safe:
+        lines.append(bbce_format_short_pick(safe, "Lower Risk")); lines.append("")
+    if value:
+        lines.append(bbce_format_short_pick(value, "Better Price")); lines.append("")
+    lines.extend([
+        "<b>My view:</b> if you’re protecting the bank, lean safer. If you’re happy taking more risk for a better return, the Value route is the better upside play.",
+        "", "Ask <i>split £20</i> if you want a sensible staking split."
+    ])
+    return "\n".join(lines), (value or safe or best)
+
+
+def bbce_plan_intent(text, base_intent, topic_name, ctx):
+    t = normalise_ai_text(text)
+    if bbce_is_reason_request(t):
+        return "reason"
+    if bbce_is_other_request(t):
+        return "other_bets"
+    if bbce_is_avoid_request(t):
+        return "avoid"
+    if bbce_is_compare_request(t):
+        return "compare"
+    if bbce_is_safe_request(t):
+        return "safe"
+    if base_intent in {"acca", "specials", "best_bet", "value_pick", "risky_pick", "bet_builder", "performance", "open_bets", "challenge_choice", "challenge_menu", "my_record", "leaderboard", "responsible_gambling"}:
+        return base_intent
+    if bbce_is_today_opinion(t) or base_intent in {"today_summary", "unknown"}:
+        return "today_opinion"
+    return base_intent or "today_opinion"
+
+
+def build_assistant_reply(text, message, from_user):
+    thread_id = message.get("message_thread_id")
+    topic_name = assistant_topic_name(thread_id)
+    target_date = assistant_detect_date(text)
+    base_intent, confidence, scores = assistant_detect_intent(text, topic_name)
+    chat_id = (message.get("chat") or {}).get("id")
+    user_id = (from_user or {}).get("id")
+    ctx = assistant_get_context(chat_id, user_id)
+    planned = bbce_plan_intent(text, base_intent, topic_name, ctx)
+    debug = f"\n\n<i>AI Debug: {planned}/{base_intent} ({confidence}) | topic={topic_name}</i>" if AI_DEBUG_MODE and is_admin_user(user_id) else ""
+    selected_pick = None
+
+    if planned == "reason":
+        reply = build_assistant_pick_explain(from_user, topic_name, target_date, context=ctx)
+        # Keep same selected pick from memory if available.
+        if ctx and ctx.get("last_selection"):
+            selected_pick = {"selection": ctx.get("last_selection"), "fixture": ctx.get("last_fixture"), "category": ctx.get("last_category"), "fixture_score": ctx.get("last_score"), "odds_fractional": ctx.get("last_odds")}
+    elif planned == "other_bets":
+        reply, selected_pick = build_bbce_other_bets(from_user, target_date, ctx)
+    elif planned == "safe":
+        reply, selected_pick = build_bbce_safe_view(from_user, target_date, ctx)
+    elif planned == "avoid":
+        reply, selected_pick = build_bbce_avoid_view(from_user, target_date, ctx)
+    elif planned == "compare":
+        reply, selected_pick = build_bbce_compare_view(from_user, target_date, ctx)
+    elif planned == "today_opinion":
+        reply, selected_pick = build_bbce_today_opinion(from_user, target_date, ctx)
+    else:
+        # Use the stable v5.4 handlers for commands/special areas, then still store stage.
+        if _v54_build_assistant_reply:
+            reply = _v54_build_assistant_reply(text, message, from_user)
+        else:
+            reply = build_assistant_today_summary(from_user, target_date)
+        if planned in {"best_bet", "value_pick", "risky_pick"}:
+            cat = "VALUE" if planned == "value_pick" else "RISKY" if planned == "risky_pick" else None
+            selected_pick, _ = official_best_pick_for_assistant(target_date, cat)
+        else:
+            selected_pick, _ = official_best_pick_for_assistant(target_date)
+
+    bbce_update_discussed(chat_id, user_id, ctx or {}, selected_pick, intent=planned, stage=planned, target_date=target_date)
+    return reply + debug
+
+
+# v5.5 result-checking guardrails aligned to Odds API v4 docs:
+# - /scores with daysFrom returns completed games up to 3 days back.
+# - daysFrom costs more than live-only scores, so this remains admin/scheduler only.
+# - Score-derived settlement covers team result, totals and BTTS-style legs.
+try:
+    RESULT_CHECK_GUIDELINES = {
+        "endpoint": "/v4/sports/{sport}/scores/",
+        "daysFrom_min": 1,
+        "daysFrom_max": 3,
+        "admin_only": True,
+        "auto_supported": ["team_win", "over_under_2_5", "btts", "simple_combos"],
+        "manual_or_future_source": ["corners", "cards", "player_shots", "player_assists", "player_goalscorer"],
+    }
+except Exception:
+    pass
+
+try:
+    _v55_original_fetch_scores_for_sport = fetch_scores_for_sport
+    def fetch_scores_for_sport(sport_key, days_from=None):
+        try:
+            df = int(days_from if days_from is not None else SCORES_DAYS_FROM)
+        except Exception:
+            df = int(SCORES_DAYS_FROM or 3)
+        df = max(1, min(3, df))
+        return odds_api_get(f"/sports/{sport_key}/scores", params={"daysFrom": df, "dateFormat": "iso"}) or []
+except Exception:
+    pass
+
 try:
     LATEST_CHANGES.insert(0, "v5.4.0 Conversation Memory: assistant now stores short per-user context for follow-ups like why/stake more, and uses analyst-style varied replies grounded in cached picks.")
 except Exception:
     pass
 
+
+
+# ============================================================
+# v6.0.0 PRODUCTION BASELINE PATCH
+# ------------------------------------------------------------
+# Baseline rules:
+# - Members never pull fixtures, discover markets, refresh odds, or run Specials.
+# - /scanfootball remains cache-only SVR posting with polls.
+# - Admin force commands remain the only manual refresh path.
+# - Scheduler handles the day: morning fixtures/markets, midday SVR/Accas,
+#   one daily Specials combo before the first eligible future kick-off,
+#   evening tomorrow preview, and standard football result checking.
+# - Results settlement is limited to standard score-derived football markets.
+# ============================================================
+
+try:
+    VERSION = "THE BLACK BOOK v6.0.0"
+    LATEST_CHANGES.insert(0, "v6.0.0 Baseline: automated cache-first football workflow, once-daily Specials, conversation planner, SVR/Acca polls, admin-only force refresh, and standard football results checking.")
+except Exception:
+    pass
+
+SPECIALS_DAILY_BEFORE_KICKOFF_MINUTES = int(os.environ.get("SPECIALS_DAILY_BEFORE_KICKOFF_MINUTES", "120") or 120)
+SPECIALS_DAILY_CUTOFF_MINUTES = int(os.environ.get("SPECIALS_DAILY_CUTOFF_MINUTES", "10") or 10)
+RESULT_CHECK_HOUR = int(os.environ.get("RESULT_CHECK_HOUR", "22") or 22)
+RESULT_CHECK_MINUTE = int(os.environ.get("RESULT_CHECK_MINUTE", "30") or 30)
+
+_SCORE_SETTLEMENT_BLOCKED_KEYWORDS = (
+    "corner", "corners", "card", "cards", "shot", "shots", "assist", "assists",
+    "goalscorer", "anytime", "player", "foul", "tackle", "saves", "booking",
+)
+
+
+def is_standard_score_settleable_pick(pick):
+    """Only standard football bets are settled from the Odds API /scores endpoint."""
+    source = str(pick.get("source") or "").lower()
+    posted_topic = str(pick.get("posted_topic") or "").lower()
+    selection = str(pick.get("selection") or "").lower()
+    category = str(pick.get("category") or "").lower()
+
+    if "special" in source or "special" in posted_topic or "special" in category:
+        return False
+    if any(word in selection for word in _SCORE_SETTLEMENT_BLOCKED_KEYWORDS):
+        return False
+
+    supported_markers = (
+        " win", " to win", "draw", "over 2.5", "under 2.5", "btts",
+        "double chance", "draw no bet", "dnb",
+    )
+    return any(marker in selection for marker in supported_markers)
+
+
+def _team_in_selection(team_name, selection):
+    return bool(str(team_name or "").strip()) and str(team_name or "").lower() in str(selection or "").lower()
+
+
+def settle_status_from_score_pick(pick, score_event):
+    """v6.0: settle standard football markets only; leave Specials/manual-stat markets untouched."""
+    if not is_standard_score_settleable_pick(pick):
+        return None, "not score-settleable standard football"
+
+    score_map = final_score_from_event(score_event)
+    if score_map is None:
+        return None, "not complete"
+
+    home_key = normalise_team_name(pick.get("home_team"))
+    away_key = normalise_team_name(pick.get("away_team"))
+    if home_key not in score_map or away_key not in score_map:
+        return None, "teams not matched"
+
+    home_goals = int(score_map[home_key])
+    away_goals = int(score_map[away_key])
+    total_goals = home_goals + away_goals
+    home_won = home_goals > away_goals
+    away_won = away_goals > home_goals
+    draw = home_goals == away_goals
+
+    selection = str(pick.get("selection") or "").lower()
+    home_name = str(pick.get("home_team") or "")
+    away_name = str(pick.get("away_team") or "")
+    leg_results = []
+
+    # Team win / to win.
+    if (" win" in selection or " to win" in selection or selection.endswith("win")) and "double chance" not in selection:
+        if _team_in_selection(home_name, selection):
+            leg_results.append(home_won)
+        elif _team_in_selection(away_name, selection):
+            leg_results.append(away_won)
+
+    # Draw.
+    if "draw" in selection and "double chance" not in selection and "draw no bet" not in selection:
+        leg_results.append(draw)
+
+    # Totals.
+    if "over 2.5" in selection:
+        leg_results.append(total_goals > 2.5)
+    if "under 2.5" in selection:
+        leg_results.append(total_goals < 2.5)
+
+    # BTTS.
+    if "btts" in selection:
+        if "no" in selection:
+            leg_results.append(not (home_goals > 0 and away_goals > 0))
+        else:
+            leg_results.append(home_goals > 0 and away_goals > 0)
+
+    # Double chance. Handles wording such as "Team or Draw", "Team/Draw", or "Double Chance Team".
+    if "double chance" in selection or " or draw" in selection or "/draw" in selection:
+        if _team_in_selection(home_name, selection):
+            leg_results.append(home_won or draw)
+        elif _team_in_selection(away_name, selection):
+            leg_results.append(away_won or draw)
+
+    # Draw no bet / DNB. Draws are void.
+    if "draw no bet" in selection or "dnb" in selection:
+        if draw:
+            return "void", f"{pick.get('home_team')} {home_goals}-{away_goals} {pick.get('away_team')}"
+        if _team_in_selection(home_name, selection):
+            leg_results.append(home_won)
+        elif _team_in_selection(away_name, selection):
+            leg_results.append(away_won)
+
+    if not leg_results:
+        return None, "market not score-settleable yet"
+
+    return ("won" if all(leg_results) else "lost"), f"{pick.get('home_team')} {home_goals}-{away_goals} {pick.get('away_team')}"
+
+
+def auto_result_check_and_settle():
+    """v6.0: standard football settlement only. Specials stay pending/manual."""
+    state = load_ledger_state()
+    pending = [p for p in state.get("picks", []) if p.get("status") == "pending"]
+    picks = [p for p in pending if is_standard_score_settleable_pick(p)]
+    skipped = len(pending) - len(picks)
+    if not pending:
+        return {"checked": 0, "settled": 0, "skipped": 0, "messages": ["No pending picks."], "errors": []}
+    if not picks:
+        return {"checked": 0, "settled": 0, "skipped": skipped, "messages": ["No pending standard football picks to settle."], "errors": []}
+
+    score_events, errors = score_event_lookup(days_from=SCORES_DAYS_FROM)
+    checked = settled = 0
+    messages = []
+    for p in picks:
+        checked += 1
+        ev = find_score_event_for_pick(p, score_events)
+        if not ev:
+            continue
+        status, result_text = settle_status_from_score_pick(p, ev)
+        if status in {"won", "lost", "void"}:
+            ok, msg = settle_pick_by_id(p.get("pick_id"), status, result_text)
+            if ok:
+                settled += 1
+                messages.append(msg)
+    return {"checked": checked, "settled": settled, "skipped": skipped, "messages": messages, "errors": errors}
+
+
+def build_result_checking_message():
+    result = auto_result_check_and_settle()
+    lines = [
+        "🧠 <b>THE BLACK BOOK RESULT CHECK</b>",
+        "",
+        f"Standard football picks checked: <b>{result.get('checked', 0)}</b>",
+        f"Auto-settled: <b>{result.get('settled', 0)}</b>",
+        f"Skipped non-score/Specials: <b>{result.get('skipped', 0)}</b>",
+        "",
+    ]
+    if result.get("messages"):
+        lines.append("<b>Settlement Log</b>")
+        for msg in result.get("messages", [])[:10]:
+            lines.append(f"• {msg}")
+    else:
+        lines.append("No completed standard football picks were ready to settle yet.")
+    if result.get("errors"):
+        lines.append("")
+        lines.append("<b>API Notes</b>")
+        for err in result.get("errors", [])[:5]:
+            lines.append(f"• {err}")
+    lines.extend(["", "<i>Auto-settlement is limited to Team Win, Draw, Over/Under 2.5, BTTS, Double Chance, Draw No Bet and combos made only from those legs. Specials remain manual/future-data-source settlement.</i>"])
+    return "\n".join(lines)
+
+
+def _v60_parse_kickoff(event):
+    try:
+        return parse_event_datetime(event.get("commence_time"))
+    except Exception:
+        return None
+
+
+def _v60_cached_today_events_for_specials():
+    target_date = london_today()
+    sport_keys = FOOTBALL_SPORT_KEYS
+    try:
+        events, errors, source = get_events_for_date(target_date, sport_keys, allow_refresh=False)
+        return target_date, sport_keys, events or [], errors or [], source
+    except Exception as exc:
+        return target_date, sport_keys, [], [clean_api_error(exc)], "cache_error"
+
+
+def _v60_first_future_event_for_specials(events):
+    now = now_utc()
+    future = []
+    for ev in events or []:
+        dt = _v60_parse_kickoff(ev)
+        if not dt:
+            continue
+        # Ignore fixtures that are already too close/started; select the next eligible future fixture.
+        if dt > now + timedelta(minutes=SPECIALS_DAILY_CUTOFF_MINUTES):
+            future.append((dt, ev))
+    future.sort(key=lambda item: item[0])
+    return future[0] if future else (None, None)
+
+
+def run_daily_specials_from_cache_once():
+    """One official Specials combo per day, from cache only, before the first eligible future kick-off."""
+    target_date, sport_keys, events, errors, source = _v60_cached_today_events_for_specials()
+    if not events:
+        return {"ok": False, "posted": 0, "reason": "no_cached_events", "errors": errors, "source": source}
+
+    kickoff_dt, first_event = _v60_first_future_event_for_specials(events)
+    if not kickoff_dt:
+        return {"ok": True, "posted": 0, "skipped": True, "reason": "no_future_eligible_fixture", "source": source}
+
+    minutes_to_kickoff = (kickoff_dt - now_utc()).total_seconds() / 60
+    if minutes_to_kickoff > SPECIALS_DAILY_BEFORE_KICKOFF_MINUTES:
+        return {"ok": True, "posted": 0, "skipped": True, "reason": "too_early", "minutes_to_kickoff": round(minutes_to_kickoff, 1), "source": source}
+
+    # Use cached events only. Do not call cached_or_refresh_football_odds here.
+    result = send_specials_from_scan(events)
+    result = result if isinstance(result, dict) else {"posted": 0, "raw": str(result)}
+    result.update({
+        "ok": True,
+        "source": source,
+        "date": str(target_date),
+        "first_fixture": f"{first_event.get('home_team')} vs {first_event.get('away_team')}",
+        "kickoff": kickoff_dt.isoformat(),
+        "minutes_to_kickoff": round(minutes_to_kickoff, 1),
+        "daily_once": True,
+    })
+    return result
+
+
+def run_scheduled_result_check():
+    """Scheduler wrapper for standard football result settlement."""
+    msg = build_result_checking_message()
+    try:
+        response = send_to_football_results_topic(msg)
+        return {"ok": getattr(response, "status_code", 500) == 200, "posted": True, "status": getattr(response, "status_code", 500)}
+    except Exception as exc:
+        return {"ok": False, "posted": False, "error": clean_api_error(exc)}
+
+
+_v60_previous_run_scheduler_tick = run_scheduler_tick
+
+def run_scheduler_tick():
+    """v6.0 scheduler: existing tasks + once-daily Specials + results check."""
+    base = _v60_previous_run_scheduler_tick()
+    if not AUTO_SCHEDULER_ENABLED:
+        return base
+
+    uk_now, now_minutes = uk_now_and_minutes()
+    date_key = uk_now.strftime("%Y-%m-%d")
+    ran = []
+    try:
+        if isinstance(base, dict):
+            ran.extend(base.get("ran") or [])
+    except Exception:
+        pass
+
+    # One Specials post per day, cache-only, once within the configured window before the next eligible fixture.
+    ran.append(run_task_and_mark_once(f"daily_specials|{date_key}", "daily_specials", run_daily_specials_from_cache_once))
+
+    # Standard football result check once per day after configured UK time.
+    result_start = schedule_minutes(RESULT_CHECK_HOUR, RESULT_CHECK_MINUTE)
+    if now_minutes >= result_start:
+        ran.append(run_task_and_mark_once(f"result_check|{date_key}", "result_check", run_scheduled_result_check))
+
+    if isinstance(base, dict):
+        base["ran"] = ran
+        base["version"] = VERSION
+        return base
+    return {"ok": True, "at_uk": uk_now.isoformat(), "ran": ran, "version": VERSION}
+
+
+def build_scheduler_status_message():
+    state = load_scheduler_state()
+    sent = state.get("sent", {}) if isinstance(state.get("sent", {}), dict) else {}
+    log = state.get("task_log", []) if isinstance(state.get("task_log", []), list) else []
+    uk_now, _ = uk_now_and_minutes()
+    ledger_count = len(load_ledger_state().get("picks", []))
+    today = uk_now.strftime("%Y-%m-%d")
+    lines = [
+        "🕒 <b>THE BLACK BOOK SCHEDULER</b>", "",
+        f"Version: <b>{VERSION}</b>",
+        f"UK time: <b>{uk_now.strftime('%d %b %Y %H:%M')}</b>",
+        f"Enabled: <b>{AUTO_SCHEDULER_ENABLED}</b>",
+        f"Ledger count: <b>{ledger_count}</b>",
+        "",
+        "<b>v6.0 Daily Flow</b>",
+        f"• Morning: fixtures/markets cache — <b>{MORNING_UPDATE_HOUR:02d}:{MORNING_UPDATE_MINUTE:02d}</b>",
+        f"• Matchday SVR/Accas — <b>{MATCHDAY_UPDATE_HOUR:02d}:{MATCHDAY_UPDATE_MINUTE:02d}</b>",
+        f"• Specials: once daily, <b>{SPECIALS_DAILY_BEFORE_KICKOFF_MINUTES} mins before first eligible future kick-off</b>",
+        f"• Tomorrow cache/preview — <b>{TOMORROW_PREVIEW_HOUR:02d}:{TOMORROW_PREVIEW_MINUTE:02d}</b>",
+        f"• Results check — <b>{RESULT_CHECK_HOUR:02d}:{RESULT_CHECK_MINUTE:02d}</b>",
+        "",
+        "<b>Today’s sent keys</b>",
+    ]
+    todays = [k for k in sent.keys() if today in k]
+    if todays:
+        for key in sorted(todays)[-15:]:
+            lines.append(f"• <code>{key}</code>")
+    else:
+        lines.append("No scheduled tasks marked sent today yet.")
+    lines.append("")
+    lines.append("<b>Recent scheduler log</b>")
+    if log:
+        for item in log[-8:]:
+            lines.append(f"• {item.get('at', '')[:16]} — {item.get('task')} — {item.get('status')}")
+    else:
+        lines.append("No scheduler log yet.")
+    return "\n".join(lines)
+
+try:
+    LATEST_CHANGES.insert(0, "v6.0.0 Results: standard football bets only are auto-settled from The Odds API scores endpoint; Specials remain manual/future-stat settlement.")
+    LATEST_CHANGES.insert(0, "v6.0.0 Specials: scheduler posts one official Specials combo per day from cache only before the first eligible future kick-off.")
+except Exception:
+    pass
 
 
 if __name__ == "__main__":
