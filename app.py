@@ -24,8 +24,11 @@ BOT_TOKEN = (
 
 ODDS_API_KEY = os.environ.get("THE_ODDS_API_KEY", "").strip()
 
-VERSION = "THE BLACK BOOK v5.1.0"
+VERSION = "THE BLACK BOOK v5.2.0"
 LATEST_CHANGES = [
+    "v5.2.0 Natural wording engine added: stake/spend/use/got/have/budget/put wording now triggers Bet Builder regardless of word order.",
+    "v5.2.0 Specials Engine added: alternative markets can now be assessed and posted into the Specials topic when they pass threshold.",
+    "v5.2.0 Result checking foundation added: /resultcheck can now query The Odds API scores endpoint and auto-settle score-derived SVR picks.",
     "v5.1.0 Specials foundation added with Specials topic routing, premium Specials card template, admin test command, testing-only version updates and cleaner member-facing Performance outputs.",
     "v5.1.0 Internal BB ledger IDs are now hidden from member-facing Open Bets and History, while remaining available in admin/ledger tools.",
     "v5.1.0 Specials topic added as an official read-only channel for future BBIE Specials, Player Specials, Market Specials and Tournament Specials.",
@@ -143,6 +146,18 @@ EXTRA_MARKETS_TO_TEST = os.environ.get(
     "EXTRA_MARKETS_TO_TEST",
     "h2h,totals,btts,spreads,alternate_spreads,alternate_totals,team_totals,draw_no_bet,double_chance,player_goalscorer,player_shots,corners,cards"
 )
+
+# v5.2 Specials / BBIE foundation
+SPECIALS_ENABLED = os.environ.get("SPECIALS_ENABLED", "true").lower() in ("1", "true", "yes", "on")
+SPECIALS_MIN_SCORE = int(os.environ.get("SPECIALS_MIN_SCORE", "86") or 86)
+SPECIALS_MAX_POSTS = int(os.environ.get("SPECIALS_MAX_POSTS", "2") or 2)
+SPECIAL_MARKET_ATTEMPTS = [
+    x.strip() for x in os.environ.get(
+        "SPECIAL_MARKET_ATTEMPTS",
+        "player_goalscorer,player_shots,corners,cards"
+    ).split(",") if x.strip()
+]
+SCORES_DAYS_FROM = int(os.environ.get("SCORES_DAYS_FROM", "3") or 3)
 
 
 # =========================
@@ -715,7 +730,10 @@ def fetch_football_odds(target_date=None, sport_keys=None):
     errors = []
 
     # Pull markets separately. If totals or BTTS fails, h2h still works.
-    market_attempts = ["h2h", "totals", "btts"]
+    # v5.2 also pulls alternative markets for the Specials Engine. Unsupported
+    # markets are ignored without crashing the scan.
+    core_markets = ["h2h", "totals", "btts"]
+    market_attempts = core_markets + [m for m in SPECIAL_MARKET_ATTEMPTS if m not in core_markets]
 
     for sport_key in (sport_keys or FOOTBALL_SPORT_KEYS):
         for market_name in market_attempts:
@@ -4796,18 +4814,142 @@ def build_settle_help_message():
     ])
 
 
+def fetch_scores_for_sport(sport_key, days_from=None):
+    days_from = days_from or SCORES_DAYS_FROM
+    return odds_api_get(f"/sports/{sport_key}/scores", params={"daysFrom": days_from, "dateFormat": "iso"}) or []
+
+
+def normalise_team_name(name):
+    return "".join(ch.lower() for ch in str(name or "") if ch.isalnum())
+
+
+def score_event_lookup(days_from=None):
+    rows = []
+    errors = []
+    for sport_key in FOOTBALL_SPORT_KEYS:
+        try:
+            for ev in fetch_scores_for_sport(sport_key, days_from=days_from):
+                ev["sport_key_used"] = sport_key
+                rows.append(ev)
+        except Exception as e:
+            errors.append(f"{sport_key}: {clean_api_error(e)}")
+    return rows, errors
+
+
+def find_score_event_for_pick(pick, score_events):
+    pick_event_id = str(pick.get("event_id") or "")
+    home = normalise_team_name(pick.get("home_team"))
+    away = normalise_team_name(pick.get("away_team"))
+    kickoff = parse_event_datetime(pick.get("kickoff_time"))
+    for ev in score_events or []:
+        if pick_event_id and str(ev.get("id") or "") == pick_event_id:
+            return ev
+    for ev in score_events or []:
+        eh = normalise_team_name(ev.get("home_team"))
+        ea = normalise_team_name(ev.get("away_team"))
+        if {home, away} == {eh, ea}:
+            ev_time = parse_event_datetime(ev.get("commence_time"))
+            if kickoff and ev_time:
+                if abs((kickoff - ev_time).total_seconds()) <= 6 * 3600:
+                    return ev
+            else:
+                return ev
+    return None
+
+
+def final_score_from_event(score_event):
+    if not score_event or not bool(score_event.get("completed")):
+        return None
+    scores = score_event.get("scores") or []
+    if not scores or len(scores) < 2:
+        return None
+    result = {}
+    for item in scores:
+        name = item.get("name")
+        try:
+            result[normalise_team_name(name)] = int(item.get("score"))
+        except Exception:
+            return None
+    return result
+
+
+def settle_status_from_score_pick(pick, score_event):
+    score_map = final_score_from_event(score_event)
+    if score_map is None:
+        return None, "not complete"
+    home = normalise_team_name(pick.get("home_team"))
+    away = normalise_team_name(pick.get("away_team"))
+    if home not in score_map or away not in score_map:
+        return None, "teams not matched"
+    home_goals = int(score_map[home])
+    away_goals = int(score_map[away])
+    total_goals = home_goals + away_goals
+    selection = str(pick.get("selection") or "").lower()
+    home_name = str(pick.get("home_team") or "").lower()
+    away_name = str(pick.get("away_team") or "").lower()
+    leg_results = []
+    if " win" in selection or selection.endswith("win"):
+        if home_name and home_name in selection:
+            leg_results.append(home_goals > away_goals)
+        elif away_name and away_name in selection:
+            leg_results.append(away_goals > home_goals)
+    if "over 2.5" in selection:
+        leg_results.append(total_goals > 2.5)
+    if "under 2.5" in selection:
+        leg_results.append(total_goals < 2.5)
+    if "btts" in selection and "yes" in selection:
+        leg_results.append(home_goals > 0 and away_goals > 0)
+    if "btts" in selection and "no" in selection:
+        leg_results.append(not (home_goals > 0 and away_goals > 0))
+    if not leg_results:
+        return None, "market not score-settleable yet"
+    return ("won" if all(leg_results) else "lost"), f"{pick.get('home_team')} {home_goals}-{away_goals} {pick.get('away_team')}"
+
+
+def auto_result_check_and_settle():
+    state = load_ledger_state()
+    picks = [p for p in state.get("picks", []) if p.get("status") == "pending"]
+    if not picks:
+        return {"checked": 0, "settled": 0, "messages": ["No pending picks."], "errors": []}
+    score_events, errors = score_event_lookup(days_from=SCORES_DAYS_FROM)
+    checked = settled = 0
+    messages = []
+    for p in picks:
+        checked += 1
+        ev = find_score_event_for_pick(p, score_events)
+        if not ev:
+            continue
+        status, result_text = settle_status_from_score_pick(p, ev)
+        if status in {"won", "lost", "void"}:
+            ok, msg = settle_pick_by_id(p.get("pick_id"), status, result_text)
+            if ok:
+                settled += 1
+                messages.append(msg)
+    return {"checked": checked, "settled": settled, "messages": messages, "errors": errors}
+
+
 def build_result_checking_message():
-    return "\n".join([
-        "🧠 <b>Result Checking Plan</b>",
+    result = auto_result_check_and_settle()
+    lines = [
+        "🧠 <b>THE BLACK BOOK RESULT CHECK</b>",
         "",
-        "Yes — the safe route is:",
-        "1️⃣ Log every official pick to the ledger.",
-        "2️⃣ Settle results from a verified result source after full time.",
-        "3️⃣ Update profit points, ROI and member challenge records from the ledger.",
+        f"Open picks checked: <b>{result.get('checked', 0)}</b>",
+        f"Auto-settled: <b>{result.get('settled', 0)}</b>",
         "",
-        "For now this version includes manual settlement with <code>/settle</code>.",
-        "Auto-settlement can be added next using a scores/results endpoint, but I don't want to fake results until the source is proven reliable.",
-    ])
+    ]
+    if result.get("messages"):
+        lines.append("<b>Settlement Log</b>")
+        for msg in result.get("messages", [])[:10]:
+            lines.append(f"• {msg}")
+    else:
+        lines.append("No completed score-derived SVR picks were ready to settle yet.")
+    if result.get("errors"):
+        lines.append("")
+        lines.append("<b>API Notes</b>")
+        for err in result.get("errors", [])[:5]:
+            lines.append(f"• {err}")
+    lines.extend(["", "Score-based settlement currently supports Team Win, Over/Under 2.5, BTTS, and simple combos from those legs."])
+    return "\n".join(lines)
 
 def build_helpadmin_message():
     return "\n".join([
@@ -4880,35 +5022,244 @@ def build_member_specials_summary():
     ])
 
 
+
+
+# =========================
+# v5.2 Working Specials Engine
+# =========================
+
+def special_rating(score):
+    try:
+        score = int(score)
+    except Exception:
+        score = 0
+    if score >= 95:
+        return "💎 Diamond"
+    if score >= 92:
+        return "🥇 Platinum"
+    if score >= 88:
+        return "⭐ Gold"
+    return "✨ Silver"
+
+
+def special_type_for_market(market_key, outcome_name=""):
+    key = str(market_key or "").lower()
+    if "goalscorer" in key or ("goal" in key and "player" in key):
+        return "👤 PLAYER SPECIAL"
+    if "shot" in key:
+        return "🎯 SHOTS SPECIAL"
+    if "corner" in key:
+        return "🚩 CORNERS SPECIAL"
+    if "card" in key or "booking" in key:
+        return "🟨 CARDS SPECIAL"
+    if "winner" in key or "outright" in key or "tournament" in key:
+        return "🏆 TOURNAMENT SPECIAL"
+    return "📈 MARKET SPECIAL"
+
+
+def score_special_candidate(price, bookmaker_count=1, market_key="", outcome_name=""):
+    try:
+        price = float(price)
+    except Exception:
+        return 0, []
+    reasons = []
+    score = 50
+    if 1.65 <= price <= 3.50:
+        score += 22
+        reasons.append("Odds sit in a strong Specials range")
+    elif 3.50 < price <= 6.00:
+        score += 14
+        reasons.append("Higher return but still within a usable range")
+    elif 1.35 <= price < 1.65:
+        score += 8
+        reasons.append("Likely outcome, but price is shorter than ideal")
+    else:
+        score -= 8
+        reasons.append("Price carries extra risk")
+    if bookmaker_count >= 5:
+        score += 16
+        reasons.append("Strong bookmaker coverage")
+    elif bookmaker_count >= 3:
+        score += 10
+        reasons.append("Reasonable bookmaker coverage")
+    elif bookmaker_count >= 1:
+        score += 4
+        reasons.append("Limited bookmaker coverage")
+    key = str(market_key or "").lower()
+    if "goalscorer" in key:
+        score += 5
+        reasons.append("Player goalscorer market selected for Specials")
+    elif "shot" in key:
+        score += 4
+        reasons.append("Player shots market selected for Specials")
+    elif "corner" in key:
+        score += 3
+        reasons.append("Corners market selected for Specials")
+    elif "card" in key:
+        score += 2
+        reasons.append("Cards market selected for Specials")
+    return max(0, min(100, int(score))), reasons[:4]
+
+
+def find_special_candidates_from_events(events):
+    candidates = []
+    special_market_set = {m.lower() for m in SPECIAL_MARKET_ATTEMPTS}
+    for event in events or []:
+        home = event.get("home_team", "Home")
+        away = event.get("away_team", "Away")
+        fixture = f"{home} vs {away}"
+        kickoff = event.get("commence_time")
+        sport_key = event.get("sport_key_used", event.get("sport_key", "football"))
+        by_key = {}
+        for bookmaker in event.get("bookmakers", []) or []:
+            book_title = bookmaker.get("title", bookmaker.get("key", "Bookmaker"))
+            for market in bookmaker.get("markets", []) or []:
+                market_key = str(market.get("key") or "").lower()
+                if market_key not in special_market_set:
+                    continue
+                for outcome in market.get("outcomes", []) or []:
+                    name = str(outcome.get("name") or "").strip()
+                    price = safe_float(outcome.get("price"))
+                    if not name or price is None or price <= 1:
+                        continue
+                    selection_key = (fixture, market_key, name)
+                    rec = by_key.setdefault(selection_key, {
+                        "event": event,
+                        "fixture": fixture,
+                        "home_team": home,
+                        "away_team": away,
+                        "kickoff_time": kickoff,
+                        "sport_key": sport_key,
+                        "market_key": market_key,
+                        "selection": name,
+                        "best_price": price,
+                        "bookmakers": set(),
+                        "best_bookmaker": book_title,
+                    })
+                    rec["bookmakers"].add(book_title)
+                    if price > rec.get("best_price", 0):
+                        rec["best_price"] = price
+                        rec["best_bookmaker"] = book_title
+        for rec in by_key.values():
+            bookmaker_count = len(rec.get("bookmakers", []))
+            score, reasons = score_special_candidate(rec.get("best_price"), bookmaker_count, rec.get("market_key"), rec.get("selection"))
+            if score >= SPECIALS_MIN_SCORE:
+                rec["score"] = score
+                rec["reasons"] = reasons
+                rec["bookmaker_count"] = bookmaker_count
+                rec["type"] = special_type_for_market(rec.get("market_key"), rec.get("selection"))
+                candidates.append(rec)
+    candidates.sort(key=lambda r: (int(r.get("score", 0)), float(r.get("best_price", 0))), reverse=True)
+    return candidates[:max(1, SPECIALS_MAX_POSTS)]
+
+
+def build_special_card(candidate):
+    score = int(candidate.get("score", 0) or 0)
+    odds = float(candidate.get("best_price", 0) or 0)
+    lines = [
+        "⭐ <b>THE BLACK BOOK SPECIAL</b>",
+        "━━━━━━━━━━━━━━",
+        "",
+        f"{candidate.get('type', '📈 MARKET SPECIAL')}",
+        "",
+        f"<b>{fixture_display(candidate.get('home_team'), candidate.get('away_team'))}</b>",
+        f"🏆 {compact_league_name(candidate.get('sport_key'))} | 🕒 {kickoff_text(candidate.get('kickoff_time'))}",
+        "",
+        f"🎯 <b>{candidate.get('selection')}</b>",
+        f"📊 Odds: <b>{format_odds(odds)}</b>",
+        f"💎 Rating: <b>{special_rating(score)}</b>",
+        f"🧠 Special Score: <b>{score}/100</b>",
+        "",
+        "<b>Why it made Specials</b>",
+    ]
+    for reason in candidate.get("reasons", [])[:4]:
+        lines.append(f"• {reason}")
+    lines.extend([
+        "",
+        "<i>Specials are alternative markets only. They do not duplicate SVR Safe/Value/Risky routes.</i>",
+        "",
+        "📚 The Black Book",
+        "Find The Edge.",
+    ])
+    return "\n".join(lines)
+
+
+def send_specials_from_scan(events):
+    if not SPECIALS_ENABLED:
+        return {"posted": 0, "candidates": 0, "errors": []}
+    candidates = find_special_candidates_from_events(events)
+    posted = 0
+    errors = []
+    for candidate in candidates:
+        response = send_to_specials_topic(build_special_card(candidate))
+        if getattr(response, "status_code", 500) == 200:
+            posted += 1
+        else:
+            errors.append(getattr(response, "text", "special send failed"))
+    return {"posted": posted, "candidates": len(candidates), "errors": errors}
+
+
+def build_assistant_specials(from_user, target_date=None):
+    target_date = target_date or london_today()
+    lines = [assistant_prefix(from_user), "⭐ <b>Specials</b>", "━━━━━━━━━━━━━━", ""]
+    lines.extend([
+        "Specials are alternative markets only:",
+        "• 👤 Goalscorers / player props",
+        "• 🚩 Corners",
+        "• 🟨 Cards",
+        "• 🏆 Tournament/outrights later",
+        "",
+        "They are separate from SVR and only post when the Specials Engine finds something above threshold.",
+        "",
+        "📍 Check the ⭐ <b>Specials</b> topic for active cards.",
+    ])
+    return "\n".join(lines)
 def parse_stake_command(args_text):
-    """Parse /stake commands.
+    """Parse /stake commands with flexible word order.
 
     Supported examples:
     /stake 20 football tomorrow
-    /stake 20 football tomorrow svr
-    /stake 20 football tomorrow acca
-    /stake 20 football tomorrow svr acca
-    /stake 20 football tomorrow both
+    /stake football tomorrow 20
+    /stake tomorrow football £20
+    /stake I have got 60 to spend tomorrow
+    /stake 20 acca
+    /stake 20 both
 
     Default is SVR singles only when the member does not specify acca/SVR.
     """
-    parts = str(args_text or "").strip().split()
-    if not parts:
+    import re
+    raw = str(args_text or "").strip()
+    if not raw:
         return None, "football", london_today(), True, False
 
-    stake = safe_float(parts[0])
+    text = raw.lower().replace("£", " £ ")
+    amount = None
+    for pat in [
+        r"£\s*(\d+(?:\.\d+)?)",
+        r"(\d+(?:\.\d+)?)\s*(?:pound|pounds|quid)",
+        r"(?:stake|spend|split|use|budget|bankroll|put|got|have|invest)\s*(?:of\s*)?(\d+(?:\.\d+)?)",
+        r"(\d+(?:\.\d+)?)",
+    ]:
+        m = re.search(pat, text, flags=re.I)
+        if m:
+            amount = safe_float(m.group(1))
+            if amount is not None:
+                break
+
     sport = "football"
     include_svr = False
     include_acca = False
-    date_tokens = []
 
-    sport_tokens = {"football", "footy", "soccer"}
+    sport_tokens = {"football", "footy", "soccer", "ball"}
     svr_tokens = {"svr", "single", "singles", "pick", "picks", "selection", "selections"}
     acca_tokens = {"acca", "accas", "accumulator", "accumulators", "dailyacca", "dailyaccas"}
-    both_tokens = {"both", "all", "everything"}
+    both_tokens = {"both", "all", "everything", "svracca", "svrandacca"}
+    specials_tokens = {"special", "specials"}
 
-    for token in parts[1:]:
-        clean = token.lower().replace("/", "").replace(",", "").strip()
+    tokens = [t.strip(" ,./") for t in text.split() if t.strip(" ,./")]
+    date_tokens = []
+    for token in tokens:
+        clean = token.replace("_", "").replace("-", "")
         if clean in sport_tokens:
             sport = "football"
         elif clean in svr_tokens:
@@ -4918,17 +5269,17 @@ def parse_stake_command(args_text):
         elif clean in both_tokens:
             include_svr = True
             include_acca = True
-        else:
-            date_tokens.append(token)
+        elif clean in specials_tokens:
+            pass
+        elif clean in {"today", "tomorrow", "tmr", "tmrw", "todays"} or re.match(r"^\d{1,2}[\.\-/]\d{1,2}([\.\-/]\d{2,4})?$", clean):
+            date_tokens.append(clean)
 
-    # If the user did not specify the product, default to SVR only.
     if not include_svr and not include_acca:
         include_svr = True
 
-    date_text = " ".join(date_tokens).strip() or "today"
+    date_text = " ".join(date_tokens).strip() or ("tomorrow" if "tomorrow" in text or "tmr" in text or "tmrw" in text else "today")
     target_date, _ = parse_scan_date(date_text)
-    return stake, sport, target_date, include_svr, include_acca
-
+    return amount, sport, target_date, include_svr, include_acca
 
 def split_integer_amount(total, weights):
     """Split a stake into whole-pound allocations that add back to total."""
@@ -5125,9 +5476,18 @@ def run_football_scan(post_to_topic=True, target_date=None, sport_keys=None, lea
         summary += "No qualifying setups found.\n"
     if errors:
         summary += "\n<b>API notes:</b>\n" + "\n".join([f"• {e}" for e in errors[:5]]) + "\n"
+    specials_result = {"posted": 0, "candidates": 0, "errors": []}
+    if post_to_topic and SPECIALS_ENABLED:
+        try:
+            special_events, _special_errors = cached_or_refresh_football_odds(target_date, sport_keys)
+            specials_result = send_specials_from_scan(special_events)
+            if specials_result.get("posted", 0):
+                summary += f"⭐ Specials: <b>{specials_result.get('posted', 0)}</b> posted\n"
+        except Exception as e:
+            send_errors.append("Specials: " + clean_api_error(e))
     if send_errors:
         summary += "\n<b>Telegram send errors:</b>\n" + "\n".join(send_errors[:3]) + "\n"
-    return {"setups": setups, "errors": errors, "scanned_count": scanned_count, "posts_sent": posts_sent, "logged": logged, "summary": summary}
+    return {"setups": setups, "errors": errors, "scanned_count": scanned_count, "posts_sent": posts_sent, "logged": logged, "specials": specials_result, "summary": summary}
 
 
 # Enhanced scheduler status with ledger count.
@@ -5230,7 +5590,8 @@ def assistant_should_respond(text, message):
     try:
         if thread_id is not None and int(thread_id) == int(BET_BUILDER_TOPIC_ID):
             t = normalise_ai_text(raw)
-            if any(w in t.split() for w in ["stake", "split", "bankroll"]) or "£" in t:
+            stake_words = {"stake", "spend", "split", "use", "bankroll", "budget", "put", "got", "have", "invest"}
+            if any(w in t.split() for w in stake_words) or assistant_extract_money(raw) is not None or "£" in t:
                 return True
     except Exception:
         pass
@@ -5254,6 +5615,11 @@ def assistant_topic_name(thread_id):
         return "performance"
     if tid == BET_BUILDER_TOPIC_ID:
         return "bet_builder"
+    try:
+        if tid == SPECIALS_TOPIC_ID:
+            return "specials"
+    except Exception:
+        pass
     return "members"
 
 
@@ -5288,7 +5654,7 @@ def phrase_score(text, phrases):
 
 ASSISTANT_INTENTS = {
     "responsible_gambling": [("paycheck", 20), ("wage", 12), ("rent money", 20), ("all in", 12), ("everything i have", 20), ("borrow", 10), ("loan", 10)],
-    "bet_builder": [("stake", 12), ("split", 12), ("bankroll", 10), ("what if i had", 10), ("if i had", 8), ("staking", 8), ("allocate", 8), ("£", 8)],
+    "bet_builder": [("stake", 12), ("spend", 12), ("split", 12), ("use", 8), ("budget", 10), ("bankroll", 10), ("got", 8), ("have", 7), ("put", 8), ("invest", 8), ("what if i had", 10), ("if i had", 8), ("i have got", 12), ("ive got", 12), ("i ve got", 12), ("staking", 8), ("allocate", 8), ("plan", 5), ("£", 8)],
     "today_summary": [("what s up", 12), ("whats up", 12), ("anything today", 12), ("bets today", 12), ("what do you fancy", 12), ("what s on", 10), ("whats on", 10), ("worth backing", 10), ("worth betting", 10), ("today", 4), ("tonight", 5), ("morning", 5), ("any football", 7), ("got anything", 10), ("what we saying", 9), ("any picks", 10), ("anything decent", 10), ("anything on", 10)],
     "best_bet": [("best bet", 16), ("top pick", 16), ("strongest", 12), ("safest", 12), ("banker", 12), ("cert", 10), ("lock", 10), ("one bet", 12), ("favourite", 10), ("favorite", 10), ("number one", 10), ("most confident", 14), ("highest confidence", 14)],
     "value_pick": [("value", 14), ("best value", 18), ("decent odds", 10), ("worth the odds", 10), ("price", 5)],
@@ -5300,6 +5666,7 @@ ASSISTANT_INTENTS = {
     "performance": [("record", 12), ("roi", 12), ("win rate", 12), ("streak", 10), ("how are we doing", 14), ("results", 10), ("monthly", 8), ("weekly", 8), ("performance", 10), ("profit", 8)],
     "open_bets": [("open bets", 16), ("pending", 12), ("still running", 10), ("what s open", 10), ("whats open", 10), ("live bets", 10)],
     "acca": [("acca", 14), ("accas", 14), ("accumulator", 12), ("safe acca", 16), ("value acca", 16), ("risky acca", 16), ("does the acca", 12)],
+    "specials": [("special", 16), ("specials", 16), ("goalscorer", 14), ("goal scorer", 14), ("player bet", 12), ("player bets", 12), ("shots", 12), ("corners", 12), ("cards", 12), ("hidden gem", 12), ("anything different", 12), ("outside svr", 10)],
     "why_explain": [("why", 12), ("explain", 12), ("reason", 10), ("because", 6), ("breakdown", 12), ("confidence", 10), ("score", 8), ("how likely", 12), ("chance", 8), ("what about", 8), ("why not", 14), ("not posted", 12), ("didn t post", 12), ("didnt post", 12), ("close to qualifying", 14)],
     "greeting": [("morning", 8), ("hello", 8), ("hi ", 6), ("evening", 8), ("thanks", 6), ("cheers", 6), ("nice", 4)],
 }
@@ -5321,6 +5688,8 @@ def assistant_detect_intent(text, topic_name=None):
         scores["challenge_choice"] = scores.get("challenge_choice", 0) + 24
     if topic_name == "football_accas":
         scores["acca"] = scores.get("acca", 0) + 8
+    if topic_name == "specials":
+        scores["specials"] = scores.get("specials", 0) + 8
     if topic_name == "football_svr" and scores.get("why_explain", 0) == 0:
         if any(x in t for x in ["this", "that", "pick", "selection"]):
             scores["why_explain"] = scores.get("why_explain", 0) + 6
@@ -5606,6 +5975,8 @@ def build_assistant_reply(text, message, from_user):
         reply = build_assistant_performance(from_user, "record")
     elif intent == "open_bets":
         reply = build_assistant_performance(from_user, "open")
+    elif intent == "specials" or topic_name == "specials":
+        reply = build_assistant_specials(from_user, target_date)
     elif intent == "acca" or topic_name == "football_accas":
         reply = build_assistant_acca(from_user, target_date)
     elif intent == "why_explain" or topic_name == "football_svr":
