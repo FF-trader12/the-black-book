@@ -150,11 +150,17 @@ def create_app(config=None):
     def logout():
         check_csrf()
         session.clear()
+        if request.form.get("from") == "lock" and has_hq():
+            # Lock = signed out, then HQ's standby screen until the password is entered again.
+            return redirect(url_for("hq.page", standby="1"))
         return redirect(url_for("login"))
 
     @app.route("/")
     @require_login
     def dashboard():
+        # Owner (2 Dec 2026): once logged in it is only Paragi HQ.
+        if has_hq():
+            return redirect(url_for("hq.page"))
         return render_template("dashboard.html", data=sources.summary(), version=VERSION)
 
     @app.route("/api/summary")

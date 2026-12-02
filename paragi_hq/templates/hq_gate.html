@@ -7,8 +7,15 @@
 <title>Paragi HQ · Sign in</title>
 <link rel="stylesheet" href="{{ url_for('hq.static', filename='lab/lab.css') }}">
 </head>
-<body class="lab gate">
-<div id="pg-intro" aria-hidden="true"><div class="pg-in"><img src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt=""><div class="pg-wm">PARAGI</div><div class="pg-sub">HQ</div></div></div>
+<body class="lab gate{% if standby %} standby{% endif %}">
+{% if standby %}<div id="pg-standby" aria-label="HQ is locked">
+  <div class="sb-orbit"><i></i><i></i><i></i></div>
+  <div class="sb-top"><img class="sb-mark" src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt="">
+  <div class="sb-wm">PARAGI <span>HQ</span></div></div>
+  <div class="sb-low"><div class="sb-clock" id="sb-clock">--:--</div><div class="sb-date" id="sb-date"></div>
+  <div class="sb-lock">🔒 Locked · tap or press any key to unlock</div></div>
+  <div class="sb-tape" aria-hidden="true"></div>
+</div>{% else %}{% include "_pg_intro.html" %}{% endif %}
 <div class="ho-stage pg-bg" id="ho-stage" aria-hidden="true"></div>
 <main class="pg-gate-wrap">
 <form class="pg-gate" id="gate" method="post" action="{{ url_for('login') if has_login else '#' }}" autocomplete="on">

@@ -110,7 +110,7 @@ def page():
     """Logged out: the research ball asks for the admin login (no project data is sent). Logged in: the map."""
     if not is_admin():
         has_login = "login" in current_app.view_functions
-        return render_template("hq_gate.html", has_login=has_login,
+        return render_template("hq_gate.html", has_login=has_login, standby=bool(request.args.get("standby")),
                                error=LOGIN_ERRORS.get(request.args.get("err", ""))), 200
     if request.args.get("classic"):
         return render_template("hq.html", locked=False, demo=demo_on())

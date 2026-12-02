@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="{{ url_for('hq.static', filename='lab/lab.css') }}">
 </head>
 <body class="lab" data-api="{{ url_for('hq.api_map') }}" data-gh="{{ url_for('hq.api_github') }}" data-classic="{{ url_for('hq.page') }}?classic=1" data-mark="{{ url_for('static', filename='img/paragi-mark.png') }}" data-demo="{{ '1' if demo else '' }}">
-<div id="pg-intro" aria-hidden="true"><div class="pg-in"><img src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt=""><div class="pg-wm">PARAGI</div><div class="pg-sub">HQ</div></div></div>
+{% include "_pg_intro.html" %}
 <div id="ho-lab" class="ga-full" role="application" aria-label="Paragi HQ command map">
   <div class="ho-top"><h2><img src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt="">PARAGI HQ <small>COMMAND MAP</small></h2>
     <span class="ho-st" id="ho-st"><i></i><span id="ho-state">LOADING</span></span><span class="ho-sp"></span>
@@ -16,7 +16,8 @@
     <button type="button" class="ho-btn gd" data-ho="tune" aria-label="Change the colours">⚙ Tune</button>
     <button type="button" class="ho-btn" data-ho="fs" aria-label="Full screen">⛶ Full screen</button>
     <button type="button" class="ho-btn" data-ho="pause" aria-label="Pause motion">❚❚ Pause</button>
-    <a class="ho-btn" href="/" aria-label="Go to the dashboard">▤ Dashboard</a></div>
+    <form class="ho-out" method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="from" value="lock"><button class="ho-btn" type="submit" aria-label="Lock HQ">🔒 Lock</button></form>
+    <form class="ho-out" method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="ho-btn" type="submit" aria-label="Sign out">⏻ Sign out</button></form></div>
   <div class="ho-col l" id="ho-col-l" data-empty="SCROLL OR PINCH TO ZOOM · DRAG TO TURN · TAP A DISTRICT TO FLY THERE"></div>
   <div class="ho-stage" id="ho-stage"></div>
   <div class="ho-col r" id="ho-col-r" data-empty="SEARCH ANY PROJECT OR THREAD BELOW"></div>

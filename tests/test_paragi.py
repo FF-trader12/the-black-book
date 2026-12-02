@@ -260,7 +260,8 @@ def test_login_lands_on_hq_when_installed(monkeypatch):
     tok = csrf(c, "/hq/")
     r = c.post("/login", data={"username": "admin", "password": "pw", "csrf": tok, "from": "hq"})
     assert r.headers["Location"].endswith("/hq/")
-    assert "Paragi HQ" in c.get("/").get_data(as_text=True)
+    home = c.get("/")
+    assert home.status_code == 302 and home.headers["Location"].endswith("/hq/")
 
 
 def test_hq_login_failure_and_lockout_redirect(monkeypatch):

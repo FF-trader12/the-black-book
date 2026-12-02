@@ -51,7 +51,7 @@
       else if (n.kind === 'c') openPanel(n, i);
     };
     G.onenter = function (n) { if (n.sys) { kidsFor(n); if (!panels.some(function (P) { return P.node === n; })) openPanel(n, G.N.indexOf(n), true); } };
-    G.active = true; G.mount($('ho-stage'), true); G.intro && G.intro();
+    G.active = true; G.mount($('ho-stage'), true); onReveal(function () { G.intro && G.intro(); });
     window.__hqlab = { G: G, D: D, openPanel: openPanel, find: find };
   }
 
@@ -159,11 +159,14 @@
   $('ho-ask').addEventListener('submit', function (e) { e.preventDefault(); find($('ho-q').value); });
 
   // ---------- start
-  (function intro() { // Paragi logo intro: any click, key or scroll skips it
-    var el = document.getElementById('pg-intro'); if (!el) return;
-    var done = function () { if (!el.parentNode) return; el.classList.add('skip'); setTimeout(function () { el.remove(); }, 400); };
+  // Paragi logo intro: the map starts assembling as the logo bursts open. Any click, key or scroll skips it.
+  var reveal = { at: performance.now() + 2650, fns: [] };
+  function onReveal(f) { var w = reveal.at - performance.now(); if (w <= 0) f(); else reveal.fns.push(setTimeout(f, w)); }
+  (function intro() {
+    var el = document.getElementById('pg-intro'); if (!el || reduce) { reveal.at = 0; if (el) el.remove(); return; }
+    var done = function () { if (!el.parentNode || el.classList.contains('skip')) return; el.classList.add('skip'); reveal.at = 0; setTimeout(function () { el.remove(); }, 500); };
     ['click', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) { addEventListener(ev, done, { once: true, passive: true }); });
-    setTimeout(function () { el.remove(); }, 3500);
+    setTimeout(function () { el.remove(); }, 4100);
   })();
   var api = body.dataset.api + (body.dataset.demo ? '?demo=1' : '');
   getJSON(api).then(function (j) {
