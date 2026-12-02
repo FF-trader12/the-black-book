@@ -51,3 +51,21 @@ pytest -q
 ```
 
 The old *Black Book of Memes* bot this repo used to hold is in git history at commit `533ce51`.
+
+## Paragi HQ (3D command map)
+
+`/hq` is the owner's full-screen 3D map of every Paragi project (blueprint `hq`, package `paragi_hq/`). Logged out, the
+research ball asks for the admin login; logged in, you scroll into the ball to open the map: districts, then projects,
+then each project's Claude threads, skills, ideas, links and GitHub repos and PRs. Read-only: it cannot change a bot,
+money or a setting.
+
+- **Project data:** `paragi_hq/data/map.json`, built from the Paragi Command Centre snapshot by
+  `node paragi_hq/tools/build_map_data.mjs`. Set `HQ_MAP_JSON` to point at a newer file without a deploy. Older than 48
+  hours is flagged as stale on screen.
+- **Live GitHub (optional):** add `HQ_GITHUB_TOKEN` (a read-only fine-grained token) in Render to include private repos.
+  Without it only public repos show. `HQ_GITHUB_OWNER` defaults to `FF-trader12`. Map repos to projects in
+  `paragi_hq/github_live.py` (`REPO_PROJECT`).
+- **Demo figures:** `?demo=1` or `PARAGI_DEMO=1` masks every money, percent and score figure (for screenshots).
+- **AI brain:** not connected yet. `paragi_hq/brain.py` is the placeholder; the search bar searches the map meanwhile.
+- **Front end:** `paragi_hq/frontend/*.js` bundled with three.js into `paragi_hq/static/hq.js` by
+  `paragi_hq/frontend/build.sh` (no CDNs, to fit the strict CSP). Commit the rebuilt bundle.

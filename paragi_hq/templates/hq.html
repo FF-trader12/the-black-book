@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Paragi HQ</title>
+<link rel="stylesheet" href="{{ url_for('hq.static', filename='hq.css') }}">
+</head>
+<body class="hq{% if locked %} locked{% endif %}{% if demo %} is-demo{% endif %}"{% if not locked %} data-api="{{ url_for('hq.api_map') }}" data-gh="{{ url_for('hq.api_github') }}" data-ask="{{ url_for('hq.api_ask') }}"{% endif %} data-mark="{{ url_for('static', filename='img/paragi-mark.png') }}" data-demo="{{ '1' if demo else '' }}">
+<canvas id="gl" aria-hidden="true"></canvas>
+<div id="labels" aria-hidden="true"></div>
+<div id="ui"></div>
+{% if locked %}
+<form class="gate" id="gate" method="post" action="{{ url_for('login') if has_login else '#' }}" autocomplete="on">
+  <span class="gate-k">Paragi Ltd · Restricted</span>
+  <h1 class="gate-t">PARAGI HQ</h1>
+  <p class="gate-s" id="gateStatus">Identity required</p>
+  {% if error %}<p class="gate-err" role="alert">{{ error }}</p>{% endif %}
+  {% if has_login %}
+  <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+  <input type="hidden" name="from" value="hq">
+  <label class="gate-f"><span>Operator</span><input name="username" autocomplete="username" required autocapitalize="off" spellcheck="false"></label>
+  <label class="gate-f"><span>Passphrase</span><input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="gate-b" type="submit"><span>Authenticate</span></button>
+  {% else %}
+  <p class="gate-err">No login is set up on this server.</p>
+  {% endif %}
+  <span class="gate-n">Admin only · read-only · repeated failures lock the door for 15 minutes</span>
+</form>
+{% endif %}
+<noscript><p class="nojs">Paragi HQ needs JavaScript.</p></noscript>
+<script type="module" src="{{ url_for('hq.static', filename='hq.js') }}"></script>
+</body>
+</html>
