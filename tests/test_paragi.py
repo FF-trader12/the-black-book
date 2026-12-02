@@ -229,3 +229,16 @@ def test_links_env_override(monkeypatch):
     monkeypatch.setenv("WEBLY_LINKS", "Site|https://webly.example,Bad|ftp://x")
     b = sources.load_business(BY_ID["webly"], NOW)
     assert b["links"] == [{"label": "Site", "url": "https://webly.example"}]
+
+
+def test_session_works_across_workers_without_secret_key(monkeypatch):
+    monkeypatch.delenv("SECRET_KEY")
+    monkeypatch.setenv("ADMIN_USERNAME", "boss")
+    monkeypatch.setenv("ADMIN_PASSWORD", "pw")
+    a = create_app({"TESTING": True, "SESSION_COOKIE_SECURE": False})
+    b = create_app({"TESTING": True, "SESSION_COOKIE_SECURE": False})
+    assert a.secret_key == b.secret_key
+
+
+def test_username_must_match(client):
+    assert login(client, user="someone-else").status_code == 401

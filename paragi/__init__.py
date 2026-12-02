@@ -1,5 +1,6 @@
 """Paragi Ltd command dashboard."""
 
+import hashlib
 import hmac
 import logging
 import os
@@ -25,8 +26,14 @@ def create_app(config=None):
     app = Flask(__name__)
     secret = os.getenv("SECRET_KEY", "").strip()
     if not secret:
-        log.warning("SECRET_KEY is not set; using a random one (everyone is logged out on restart).")
-        secret = secrets.token_hex(32)
+        # Fall back to a key derived from the admin password so every worker
+        # agrees on it (a random key per worker would break logins).
+        pw = os.getenv("ADMIN_PASSWORD_HASH", "") or os.getenv("ADMIN_PASSWORD", "")
+        if pw:
+            log.warning("SECRET_KEY is not set; deriving one from the admin password. Set SECRET_KEY in Render.")
+            secret = hashlib.sha256(b"paragi-session-key:" + pw.encode()).hexdigest()
+        else:
+            secret = secrets.token_hex(32)
     app.config.update(
         SECRET_KEY=secret,
         SESSION_COOKIE_HTTPONLY=True,
