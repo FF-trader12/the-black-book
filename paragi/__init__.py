@@ -129,7 +129,9 @@ def create_app(config=None):
                 session.clear()
                 session.permanent = True
                 session["admin"] = True
-                return redirect(url_for("dashboard"))
+                # Paragi HQ is the home view when it's installed; Overview otherwise.
+                home = "hq.page" if "hq.page" in current_app.view_functions else "dashboard"
+                return redirect(url_for(home))
             else:
                 record_fail(ip)
                 error = "That username or password isn't right."

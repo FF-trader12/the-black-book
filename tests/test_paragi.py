@@ -242,3 +242,20 @@ def test_session_works_across_workers_without_secret_key(monkeypatch):
 
 def test_username_must_match(client):
     assert login(client, user="someone-else").status_code == 401
+
+
+def test_login_lands_on_hq_when_installed(monkeypatch):
+    from flask import Blueprint
+    monkeypatch.setenv("ADMIN_PASSWORD", "pw")
+    app = create_app({"TESTING": True, "SESSION_COOKIE_SECURE": False})
+    bp = Blueprint("hq", __name__)
+    bp.add_url_rule("/hq", "page", lambda: "hq")
+    app.register_blueprint(bp)
+    c = app.test_client()
+    r = login(c, user="admin", pw="pw")
+    assert r.headers["Location"].endswith("/hq")
+    assert "Paragi HQ" in c.get("/").get_data(as_text=True)
+
+
+def test_login_lands_on_overview_without_hq(client):
+    assert login(client).headers["Location"].endswith("/")
