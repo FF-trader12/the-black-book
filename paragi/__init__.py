@@ -115,26 +115,35 @@ def create_app(config=None):
             resp.headers["Cache-Control"] = "no-store"
         return resp
 
+    def has_hq():
+        return "hq.page" in current_app.view_functions
+
     @app.route("/login", methods=["GET", "POST"])
     def login():
-        error = None
+        # When Paragi HQ is installed it shows its own login card and posts here
+        # with from=hq; login.html is the fallback.
+        from_hq = request.form.get("from") == "hq" and has_hq()
+        error, code = None, None
         if not login_configured():
             error = "Login isn't set up yet. Add ADMIN_PASSWORD in Render's environment settings."
-        elif request.method == "POST":
+        elif request.method == "GET":
+            if has_hq():
+                return redirect(url_for("hq.page"))
+        else:
             check_csrf()
             ip = client_ip()
             if locked_out(ip):
-                error = "Too many tries. Wait 15 minutes and try again."
+                error, code = "Too many tries. Wait 15 minutes and try again.", "locked"
             elif check_credentials(request.form.get("username", ""), request.form.get("password", "")):
                 session.clear()
                 session.permanent = True
                 session["admin"] = True
-                # Paragi HQ is the home view when it's installed; Overview otherwise.
-                home = "hq.page" if "hq.page" in current_app.view_functions else "dashboard"
-                return redirect(url_for(home))
+                return redirect(url_for("hq.page" if has_hq() else "dashboard"))
             else:
                 record_fail(ip)
-                error = "That username or password isn't right."
+                error, code = "That username or password isn't right.", "1"
+            if from_hq:
+                return redirect(url_for("hq.page", err=code))
         return render_template("login.html", error=error, configured=login_configured()), (401 if error and request.method == "POST" else 200)
 
     @app.route("/logout", methods=["POST"])

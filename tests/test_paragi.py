@@ -244,17 +244,35 @@ def test_username_must_match(client):
     assert login(client, user="someone-else").status_code == 401
 
 
-def test_login_lands_on_hq_when_installed(monkeypatch):
-    from flask import Blueprint
+def hq_app(monkeypatch):
+    from flask import Blueprint, render_template_string
     monkeypatch.setenv("ADMIN_PASSWORD", "pw")
     app = create_app({"TESTING": True, "SESSION_COOKIE_SECURE": False})
     bp = Blueprint("hq", __name__)
-    bp.add_url_rule("/hq", "page", lambda: "hq")
+    bp.add_url_rule("/hq/", "page", lambda: render_template_string('<input name="csrf" value="{{ csrf_token() }}">'))
     app.register_blueprint(bp)
-    c = app.test_client()
-    r = login(c, user="admin", pw="pw")
-    assert r.headers["Location"].endswith("/hq")
+    return app.test_client()
+
+
+def test_login_lands_on_hq_when_installed(monkeypatch):
+    c = hq_app(monkeypatch)
+    assert c.get("/login").headers["Location"].endswith("/hq/")
+    tok = csrf(c, "/hq/")
+    r = c.post("/login", data={"username": "admin", "password": "pw", "csrf": tok, "from": "hq"})
+    assert r.headers["Location"].endswith("/hq/")
     assert "Paragi HQ" in c.get("/").get_data(as_text=True)
+
+
+def test_hq_login_failure_and_lockout_redirect(monkeypatch):
+    c = hq_app(monkeypatch)
+    tok = csrf(c, "/hq/")
+    bad = {"username": "admin", "password": "no", "csrf": tok, "from": "hq"}
+    r = c.post("/login", data=bad)
+    assert r.headers["Location"].endswith("/hq/?err=1")
+    for _ in range(5):
+        r = c.post("/login", data=bad)
+    assert r.headers["Location"].endswith("/hq/?err=locked")
+    assert c.get("/").status_code == 302
 
 
 def test_login_lands_on_overview_without_hq(client):
