@@ -203,3 +203,24 @@ def test_github_down_is_reported_not_guessed(admin, monkeypatch):
 def test_hq_registered_in_the_real_app():
     import app as entry
     assert "hq" in entry.app.blueprints
+
+
+def test_logged_in_page_is_the_new_map_and_classic_is_kept(admin):
+    html = admin.get("/hq/").get_data(as_text=True)
+    assert "lab/galaxy.js" in html and "lab/hqlab.js" in html and 'id="pg-intro"' in html
+    assert "hq.js" in admin.get("/hq/?classic=1").get_data(as_text=True)
+
+
+def test_sign_in_page_has_no_project_data_scripts(client):
+    html = client.get("/hq/").get_data(as_text=True)
+    assert "lab/gate.js" in html and "hqlab.js" not in html and "data-api" not in html
+
+
+def test_new_templates_fit_the_strict_csp():
+    for name in ("hq_lab.html", "hq_gate.html"):
+        src = (ROOT / "paragi_hq/templates" / name).read_text()
+        assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", src), name
+        assert "<style" not in src and "style=" not in src, name
+    for f in ("galaxy.js", "hqlab.js", "gate.js", "lab.css"):
+        txt = (ROOT / "paragi_hq/static/lab" / f).read_text()
+        assert "googleapis" not in txt and "cdn." not in txt, f

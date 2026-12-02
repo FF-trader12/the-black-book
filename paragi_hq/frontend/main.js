@@ -25,8 +25,8 @@ const svg = (markup) => { const t = document.createElement('template'); t.innerH
 const LOGO = `<svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="chr" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".35" stop-color="#9aa1ad"/><stop offset=".55" stop-color="#f4f6fa"/><stop offset=".8" stop-color="#6d7380"/><stop offset="1" stop-color="#d9dde4"/></linearGradient></defs><path d="M32 3 57 17.5v29L32 61 7 46.5v-29Z" fill="none" stroke="url(#chr)" stroke-width="2"/><path d="M23 47V17h12.5c6.5 0 10.5 3.8 10.5 9.6S42 36.3 35.5 36.3H29.5V47Z M29.5 22.6v8.3h5.6c2.9 0 4.6-1.6 4.6-4.15s-1.7-4.15-4.6-4.15Z" fill="url(#chr)" fill-rule="evenodd"/></svg>`;
 
 const LEVELS = ['Sphere', 'Map', 'District', 'Project', 'Detail'];
-const LEVEL_DIST = [null, 760, 300, 110, 46]; // camera distance used when you click a level (map distance is set from the map size)
-const levelOf = d => (d > 480 ? 1 : d > 150 ? 2 : d > 52 ? 3 : 4);
+const LEVEL_DIST = [null, 760, 300, 110, 64]; // camera distance used when you click a level (map distance is set from the map size)
+const levelOf = d => (d > 480 ? 1 : d > 150 ? 2 : d > 72 ? 3 : 4);
 const MIN_D = 18; let MAX_D = 1150;
 
 const S = { data: null, gh: null, nodes: null, mode: 'sphere', sel: null, filter: null, level: 0 };
@@ -78,12 +78,12 @@ function stepCam(dt) {
 }
 function takeOver() { lastInput = performance.now(); if (flight && !flight.locked) { flight = null; syncGoal(); } return !flight; }
 const portrait = () => Math.min(2.2, Math.max(1, 0.95 / (innerWidth / innerHeight))); // fit the map on tall screens
-const pitchFor = d => (d > 480 ? 1.0 : d > 150 ? 0.88 : d > 52 ? 0.78 : 0.7);
+const pitchFor = d => (d > 480 ? 1.0 : d > 150 ? 0.88 : d > 72 ? 0.78 : 0.95);
 function flyTo(pos, d, opts = {}) {
   lastInput = performance.now();
   if (flight?.locked) return;
   const to = { t: pos.clone(), d, pitch: opts.pitch ?? pitchFor(d), yaw: opts.yaw ?? (flight ? flight.to?.yaw ?? cam.yaw : goal.yaw) };
-  goal.t.copy(to.t); goal.d = to.d; goal.pitch = to.pitch; goal.yaw = to.yaw;
+  goal.t.copy(to.t); goal.d = to.d; goal.pitch = to.pitch; goal.yaw = to.yaw; S.userTilt = false;
   if (REDUCED) { setCam(to); applyCam(); flight = null; opts.done && opts.done(); return; }
   const from = snap(), horiz = Math.hypot(from.t.x - to.t.x, from.t.z - to.t.z);
   const zoomSpan = Math.abs(Math.log(to.d / from.d));
@@ -96,7 +96,7 @@ function flyTo(pos, d, opts = {}) {
 const off = { x: 0, y: 0, tx: 0, ty: 0 };
 function viewOffset() {
   const W = innerWidth, P = document.getElementById('panel');
-  const open = S.mode === 'map' && P && P.getClientRects().length;
+  const open = S.mode === 'map' && P && P.getClientRects().length && !body.classList.contains('nopanel');
   off.tx = open && W > 760 ? (P.offsetWidth + 18) / 2 : 0;
   off.ty = open && W <= 760 ? P.offsetHeight / 2 - 30 : 0;
 }
@@ -170,22 +170,24 @@ function zoomAt(factor, cx, cy) {
     const p = world.groundAt(...ndc(cx, cy));
     if (p) { const k = 1 - nd / goal.d; goal.t.x += (p.x - goal.t.x) * k; goal.t.z += (p.z - goal.t.z) * k; }
   }
-  goal.t.y = 0; goal.d = nd; goal.pitch = pitchFor(nd); glide = 5.5;
+  goal.t.y = 0; goal.d = nd; if (!S.userTilt) goal.pitch = pitchFor(nd); glide = 5.5;
 }
 cv.addEventListener('wheel', e => { e.preventDefault(); const dy = e.deltaMode === 1 ? e.deltaY * 30 : e.deltaY; zoomAt(Math.exp(Math.max(-60, Math.min(60, dy)) * 0.0022), e.clientX, e.clientY); }, { passive: false });
 
 const ptr = new Map(); let drag = null, moved = false, pinch = null;
-const vel = { x: 0, z: 0, yaw: 0 }; // inertia after a drag
+const vel = { x: 0, z: 0, yaw: 0, pitch: 0 }; // inertia after a drag
+const clampPitch = p => (S.mode === 'sphere' ? Math.max(-0.85, Math.min(1.2, p)) : Math.max(0.1, Math.min(1.48, p)));
 function stepInertia(dt) {
   if (drag || flight || REDUCED) return;
   const f = Math.exp(-dt * 3.2);
   if (Math.abs(vel.x) + Math.abs(vel.z) > 0.5) { goal.t.x += vel.x * dt; goal.t.z += vel.z * dt; cam.t.x += vel.x * dt; cam.t.z += vel.z * dt; vel.x *= f; vel.z *= f; } else vel.x = vel.z = 0;
   if (Math.abs(vel.yaw) > 0.002) { goal.yaw += vel.yaw * dt; vel.yaw *= f; } else vel.yaw = 0;
+  if (Math.abs(vel.pitch) > 0.002) { goal.pitch = clampPitch(goal.pitch + vel.pitch * dt); vel.pitch *= f; } else vel.pitch = 0;
   const lim = (S.nodes?.extent || 600) * 1.3, r = Math.hypot(goal.t.x, goal.t.z); if (r > lim) { goal.t.x *= lim / r; goal.t.z *= lim / r; }
 }
 cv.addEventListener('pointerdown', e => {
   cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, { x: e.clientX, y: e.clientY }); moved = false; takeOver();
-  if (ptr.size === 1) drag = { x: e.clientX, y: e.clientY, orbit: e.button === 2 || e.shiftKey || S.mode === 'sphere', p: world.groundAt(...ndc(e.clientX, e.clientY)) };
+  if (ptr.size === 1) drag = { x: e.clientX, y: e.clientY, orbit: S.mode === 'sphere' || !(e.button === 2 || e.button === 1 || e.shiftKey), p: world.groundAt(...ndc(e.clientX, e.clientY)) };
   if (ptr.size === 2) { const [a, b] = [...ptr.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), ang: Math.atan2(b.y - a.y, b.x - a.x) }; drag = null; }
 });
 cv.addEventListener('pointermove', e => {
@@ -194,14 +196,15 @@ cv.addEventListener('pointermove', e => {
   if (ptr.size === 2 && pinch) {
     const [a, b] = [...ptr.values()]; const d = Math.hypot(a.x - b.x, a.y - b.y), ang = Math.atan2(b.y - a.y, b.x - a.x);
     const my = (a.y + b.y) / 2; zoomAt(pinch.d / d, (a.x + b.x) / 2, my); goal.yaw -= wrap(ang - pinch.ang);
-    if (pinch.my != null && S.mode === 'map') goal.pitch = Math.max(0.3, Math.min(1.38, goal.pitch + (my - pinch.my) * 0.004));
-    pinch = { d, ang, my }; moved = true; return;
+    const mx = (a.x + b.x) / 2;
+    if (pinch.mx != null && S.mode === 'map') { const p0 = world.groundAt(...ndc(pinch.mx, pinch.my)), p1 = world.groundAt(...ndc(mx, my)); if (p0 && p1) { goal.t.x += p0.x - p1.x; goal.t.z += p0.z - p1.z; } }
+    pinch = { d, ang, my, mx }; moved = true; return;
   }
   if (!drag) return;
   const dx = e.clientX - prev.x, dy = e.clientY - prev.y;
   if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) > 4) moved = true;
   if (flight) return;
-  if (drag.orbit) { goal.yaw -= dx * 0.005; vel.yaw = lerp(vel.yaw, -dx * 0.005 * 60, 0.35); vel.x = vel.z = 0; if (S.mode === 'map') goal.pitch = Math.max(0.3, Math.min(1.38, goal.pitch + dy * 0.004)); glide = 8; return; }
+  if (drag.orbit) { goal.yaw -= dx * 0.0055; vel.yaw = lerp(vel.yaw, -dx * 0.0055 * 60, 0.35); vel.x = vel.z = 0; vel.pitch = lerp(vel.pitch, dy * 0.0045 * 60, 0.35); goal.pitch = clampPitch(goal.pitch + dy * 0.0045); S.userTilt = true; glide = 9; return; }
   if (drag.p) { // grab the ground: keep the grabbed point under the pointer
     const q = world.groundAt(...ndc(e.clientX, e.clientY));
     if (q) { const mx = drag.p.x - q.x, mz = drag.p.z - q.z, now = performance.now(), dtm = Math.max(8, now - (drag.tm || now - 16)) / 1000; drag.tm = now;
@@ -209,10 +212,10 @@ cv.addEventListener('pointermove', e => {
       goal.t.x += mx; goal.t.z += mz; cam.t.x += mx; cam.t.z += mz; applyCam(); glide = 8; }
   }
 });
-const up = e => { ptr.delete(e.pointerId); if (ptr.size < 2) pinch = null; if (!ptr.size) { if (!moved && drag && e.type === 'pointerup') { vel.x = vel.z = vel.yaw = 0; pick(e.clientX, e.clientY); } else if (drag && performance.now() - (drag.tm || 0) > 90) vel.x = vel.z = vel.yaw = 0; drag = null; } };
+const up = e => { ptr.delete(e.pointerId); if (ptr.size < 2) pinch = null; if (!ptr.size) { if (!moved && drag && e.type === 'pointerup') { vel.x = vel.z = vel.yaw = 0; pick(e.clientX, e.clientY); } else if (drag && !drag.orbit && performance.now() - (drag.tm || 0) > 90) vel.x = vel.z = vel.yaw = 0; drag = null; } };
 cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
 cv.addEventListener('contextmenu', e => e.preventDefault());
-cv.addEventListener('dblclick', e => { if (S.mode === 'sphere') return enterMap(); const p = world.groundAt(...ndc(e.clientX, e.clientY)); if (p) flyTo(p, Math.max(MIN_D, goal.d * 0.45)); });
+cv.addEventListener('dblclick', e => { if (S.mode === 'sphere') return enterMap(); S.userTilt = false; select(null); flyTo(new THREE.Vector3(), LEVEL_DIST[1]); });
 
 addEventListener('keydown', e => {
   if (e.target.closest('input,textarea')) { if (e.key === 'Escape') e.target.blur(); return; }
@@ -271,7 +274,7 @@ function hoverLift(dt) {
 function focus(n, opts = {}) {
   if (S.mode === 'sphere') { enterMap(() => focus(n, opts)); return; }
   const d = n.type === 'district' ? Math.max(LEVEL_DIST[2], n.r * 3.1) : n.type === 'project' ? LEVEL_DIST[3] * (n.lead ? 1.12 : 1) : LEVEL_DIST[4];
-  const yaw = n.type === 'kid' ? Math.atan2(n.pos.x - n.project.pos.x, n.pos.z - n.project.pos.z) : undefined;
+  const yaw = n.type === 'kid' ? Math.atan2(n.pos.x - n.project.pos.x, n.pos.z - n.project.pos.z) : undefined; // from outside the ring, looking back at the project
   flyTo(n.pos, d, { yaw });
   select(n);
 }
@@ -289,16 +292,18 @@ function buildLabels() {
   S.nodes.districts.forEach(dn => {
     const d = dn.ref, ps = dn.projects.map(p => p.ref);
     const counts = ['needs', 'run', 'build', 'idle'].map(k => [k, ps.filter(p => p.status === k).length]).filter(x => x[1]);
-    const el = h('button', { class: 'lb lb-d', type: 'button' }, h('span', { class: 'lb-k' }, String(S.nodes.districts.indexOf(dn) + 1).padStart(2, '0'), ' · District'), h('b', null, d.name), h('span', { class: 'lb-t' }, d.tag),
-      h('span', { class: 'lb-c' }, counts.map(([k, n]) => h('i', { class: 'dot s-' + k }, String(n)))));
-    add({ ...dn, pos: dn.pos.clone(), type: 'district', real: dn }, el, 34, (lv, d) => (S.mode === 'map' ? fade(d, 400, 560, 2600, 3000) : 0));
+    const nNeed = ps.filter(p => p.status === 'needs').length, nRun = ps.filter(p => p.status === 'run').length;
+    const live = nNeed ? [h('i', null, `${nNeed} need${nNeed === 1 ? 's' : ''} you`), ` · ${ps.length} project${ps.length === 1 ? '' : 's'}`]
+      : [h('i', null, `${ps.length} project${ps.length === 1 ? '' : 's'}`), nRun ? ` · ${nRun} running` : ''];
+    const el = h('button', { class: 'lb lb-d', type: 'button', title: d.tag, 'data-st': nNeed ? 'needs' : 'ok' }, h('b', null, d.name), h('span', { class: 'lb-l' }, ...live));
+    add({ ...dn, pos: dn.pos.clone(), type: 'district', real: dn }, el, 34, (lv, d) => (S.mode === 'map' && !inside(dn) ? fade(d, 400, 560, 2600, 3000) : 0));
     // satellite label in sphere mode
     const sl = h('button', { class: 'lb lb-s', type: 'button' }, h('i', { class: 'dot s-' + (counts[0]?.[0] || 'idle') }), d.name);
     add({ type: 'sat', dn, sat: true }, sl, 0, () => (S.mode === 'sphere' && world.reveal < 0.3 ? 1 : 0));
   });
   S.nodes.projects.forEach(pn => {
     const p = pn.ref;
-    const el = h('button', { class: 'lb lb-p' + (pn.lead ? ' lead' : ''), type: 'button', 'data-st': p.status }, h('i', { class: 'dot s-' + p.status }), h('b', null, p.name), pn.lead ? h('span', { class: 'lb-t' }, st(p.status).l) : null);
+    const el = h('button', { class: 'lb lb-p' + (pn.lead ? ' lead' : ''), type: 'button', 'data-st': p.status }, h('i', { class: 'dot s-' + p.status }), h('b', null, p.name), h('small', null, st(p.status).l));
     add(pn, el, pn.h + 2.5, (lv, d) => (S.mode !== 'map' ? 0 : fade(d, 8, 22, pn.lead ? 420 : 560, pn.lead ? 560 : 760) * filt(p.status)));
   });
   S.nodes.kids.forEach(kn => {
@@ -312,10 +317,69 @@ function buildLabels() {
 const fade = (d, a, b, c, e) => (d < a || d > e ? 0 : d < b ? (d - a) / (b - a) : d > c ? 1 - (d - c) / (e - c) : 1);
 const filt = s => (!S.filter || S.filter === s ? 1 : 0.15);
 const tmp = new THREE.Vector3();
+// ---------------- edge markers: anything off screen gets a chip at the edge of the view
+const edgeEls = new Map();
+const NS = 'http://www.w3.org/2000/svg';
+let calloutSvg = null;
+function edgeMarkers() {
+  const box = $('#edges'); if (!box) return;
+  const W = innerWidth, H = innerHeight, phone = W <= 760;
+  const pw = !phone && !body.classList.contains('nopanel') ? $('#panel').offsetWidth + 24 : 0;
+  const L = phone ? 12 : 150, R = W - pw - 16, T = phone ? 130 : 86, B = H - (phone ? 150 : 110);
+  const cx = (L + R) / 2, cy = (T + B) / 2;
+  const active = S.mode === 'map' && (S.level === 2 || S.level === 3) && !phone;
+  S.nodes.districts.forEach(dn => {
+    let el = edgeEls.get(dn);
+    if (!el) { el = h('button', { class: 'edge off', type: 'button', onclick: () => focus(dn) }, h('span', { class: 'ar' }), dn.ref.name); box.append(el); edgeEls.set(dn, el); }
+    if (!active || inside(dn)) { el.classList.add('off'); return; }
+    tmp.set(dn.pos.x, 4, dn.pos.z).project(world.camera);
+    let x = (tmp.x + 1) / 2 * W, y = (1 - tmp.y) / 2 * H;
+    const behind = tmp.z > 1;
+    if (!behind && x > L && x < R && y > T && y < B) { el.classList.add('off'); return; }
+    // compass direction in the camera's frame: ahead is up, behind is down, left and right as you see them
+    const v = tmp.set(dn.pos.x, 0, dn.pos.z).applyMatrix4(world.camera.matrixWorldInverse);
+    let dx = v.x, dy = v.z * 0.6;
+    const k = Math.min(Math.abs((R - L) / 2 / (dx || 1e-6)), Math.abs((B - T) / 2 / (dy || 1e-6)));
+    const w = el.offsetWidth || 90, hh = el.offsetHeight || 24;
+    x = Math.min(R - w / 2, Math.max(L + w / 2, cx + dx * k)); y = Math.min(B - hh / 2, Math.max(T + hh / 2, cy + dy * k));
+    el.style.transform = `translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) translate(-50%,-50%)`;
+    el.firstChild.style.transform = `rotate(${(Math.atan2(dy, dx) * 180 / Math.PI + 90).toFixed(0)}deg)`;
+    el.classList.remove('off');
+  });
+}
+// ---------------- callout: a fine line from the open card to the thing it describes
+function callout() {
+  if (!calloutSvg) { calloutSvg = document.createElementNS(NS, 'svg'); calloutSvg.id = 'callout'; calloutSvg.setAttribute('aria-hidden', 'true'); document.body.append(calloutSvg); }
+  const n = S.sel, P = $('#panel');
+  if (!n || S.mode !== 'map' || innerWidth <= 760 || body.classList.contains('nopanel')) { calloutSvg.replaceChildren(); return; }
+  tmp.set(n.pos.x, (n.h || 2) + (n.type === 'district' ? 6 : 1), n.pos.z).project(world.camera);
+  if (tmp.z > 1) { calloutSvg.replaceChildren(); return; }
+  const x = (tmp.x + 1) / 2 * innerWidth, y = (1 - tmp.y) / 2 * innerHeight, r = P.getBoundingClientRect();
+  const px = r.left, py = r.top + 46;
+  if (x > px - 20) { calloutSvg.replaceChildren(); return; }
+  const mk = (tag, at) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); return e; };
+  const ex = Math.max(x + 24, px - 60);
+  calloutSvg.replaceChildren(
+    mk('polyline', { points: `${x.toFixed(1)},${y.toFixed(1)} ${ex.toFixed(1)},${py.toFixed(1)} ${px.toFixed(1)},${py.toFixed(1)}` }),
+    mk('circle', { cx: x.toFixed(1), cy: y.toFixed(1), r: 7 }), mk('circle', { class: 'c2', cx: x.toFixed(1), cy: y.toFixed(1), r: 2 }));
+}
+// ---------------- ticker: one line that reads out what's selected
+function ticker() {
+  const t = $('#ticker'); if (!t || !S.data) return;
+  const n = S.sel, ps = S.data.projects;
+  let head, line;
+  if (!n) { head = 'Paragi HQ'; line = `${ps.filter(p => p.status === 'needs').length} need you · ${ps.filter(p => p.status === 'run').length} running · ${ps.length} projects · ${S.nodes.kids.filter(k => k.ref.kind === 'thread').length} Claude threads`; }
+  else if (n.type === 'district') { const pp = n.projects.map(p => p.ref); head = n.ref.name; line = `${pp.length} projects · ${pp.filter(p => p.status === 'needs').length} need you · ${n.ref.tag || ''}`; }
+  else if (n.type === 'project') { head = n.ref.name; line = [st(n.ref.status).l, n.ref.next ? 'Next: ' + n.ref.next : n.ref.now].filter(Boolean).join(' · '); }
+  else { head = n.project.ref.name; line = [n.ref.name, st(n.ref.status).l].join(' · '); }
+  t.replaceChildren(h('b', null, head), line);
+}
+
+function inside(dn) { const s = S.sel; return !!s && (s === dn || s.district === dn || s.project?.district === dn); }
 function placeLabels() {
   const W = innerWidth, H = innerHeight, camPos = world.camera.position;
   const satPos = new THREE.Vector3();
-  const placed = [];
+  const placed = []; let kidShown = 0;
   for (const L of labelOrder()) {
     let o = L.show(S.level, 0), p;
     if (L.node.type === 'sat') { if (!o) { hide(L); continue; } L.node.dn.sat.getWorldPosition(satPos); p = satPos; }
@@ -326,8 +390,15 @@ function placeLabels() {
     if (o < 0.02) { hide(L); continue; }
     tmp.project(world.camera);
     if (tmp.z > 1 || tmp.x < -1.2 || tmp.x > 1.2 || tmp.y < -1.2 || tmp.y > 1.2) { hide(L); continue; }
-    const x = (tmp.x + 1) / 2 * W, y = (1 - tmp.y) / 2 * H;
+    let x = (tmp.x + 1) / 2 * W; const y = (1 - tmp.y) / 2 * H;
+    if (L.node.type === 'district') { L.w = L.el.offsetWidth + 6; x = Math.min(W - L.w / 2 - (W < 760 ? 58 : 8), Math.max(L.w / 2 + 8, x)); } // keep district names on screen
+    if (L.node.type !== 'ball' && L.node.type !== 'sat' && (y < 96 || y > H - 70)) { hide(L); continue; }
     // simple declutter for the small labels
+    if (L.node.type === 'kid') {
+      const near = Math.hypot(L.node.pos.x - cam.t.x, L.node.pos.z - cam.t.z);
+      if ((near > 26 && S.sel !== L.node) || kidShown >= 14) { hide(L); continue; }
+      kidShown++;
+    }
     if (L.node.type === 'kid' || L.node.type === 'project') {
       const w = L.w || 120, hh = L.node.type === 'kid' ? 22 : 30, box = [x - w / 2, y - hh, x + w / 2, y];
       if (placed.some(q => box[0] < q[2] && box[2] > q[0] && box[1] < q[3] && box[3] > q[1]) && !(S.sel === L.node)) { hide(L); continue; }
@@ -354,8 +425,12 @@ function shell() {
       h('a', { class: 'brand', href: '/', title: 'Back to the dashboard' }, body.dataset.mark ? h('img', { class: 'logo', src: body.dataset.mark, alt: '' }) : svg(LOGO), h('span', { class: 'wm' }, h('b', null, 'PARAGI'), h('i', null, 'HQ'))),
       h('nav', { class: 'crumb', id: 'crumb', 'aria-label': 'Where you are' }),
       h('div', { class: 'chips' }, h('span', { class: 'chip', id: 'fresh' }), h('span', { class: 'chip', id: 'ghchip' }), DEMO ? h('span', { class: 'chip demo' }, 'Demo figures') : null,
+        h('button', { class: 'chip ov-btn', type: 'button', 'aria-pressed': 'false', onclick: () => { const show = body.classList.contains('nopanel'); S.ovOpen = show && !S.sel ? true : S.ovOpen; if (!show) S.ovOpen = false; setPanel(show); } }, 'Overview'),
+        h('button', { class: 'chip tune-btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'tune', onclick: toggleTune }, 'Tune'),
         h('a', { class: 'chip exit', href: '/' }, 'Dashboard'))),
-    h('div', { class: 'counts', id: 'counts', role: 'group', 'aria-label': 'Show only projects with this status' }),
+    tunePanel(),
+    h('div', { id: 'edges', 'aria-hidden': 'false' }),
+    h('div', { class: 'ticker', id: 'ticker', 'aria-live': 'polite' }),
     h('nav', { class: 'levels', id: 'levels', 'aria-label': 'Zoom level' }, LEVELS.map((l, i) => h('button', { type: 'button', 'data-l': i, onclick: () => goLevel(i) }, h('i', null, '0' + i), h('span', null, l)))),
     h('div', { class: 'zoom' }, h('button', { type: 'button', 'aria-label': 'Zoom in', onclick: () => zoomAt(0.7) }, '+'), h('button', { type: 'button', 'aria-label': 'Zoom out', onclick: () => zoomAt(1 / 0.7) }, '−'),
       h('button', { type: 'button', 'aria-label': 'Overview', onclick: () => (S.mode === 'map' ? (flyTo(new THREE.Vector3(), LEVEL_DIST[1]), select(null)) : enterMap()) }, svg('<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 18 6.5v7L10 18 2 13.5v-7Z" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="10" cy="10" r="2.4" fill="currentColor"/></svg>'))),
@@ -368,7 +443,7 @@ function shell() {
       h('span', { class: 'ask-note', title: 'The AI brain plugs in here later' }, 'AI brain: not connected'),
       h('ul', { class: 'results', id: 'results', role: 'listbox' })),
     h('div', { class: 'toast', id: 'toast', role: 'status' }),
-    h('div', { class: 'hint-map', id: 'hint' }, h('span', null, h('b', null, 'Drag'), ' move'), h('span', null, h('b', null, 'Right-drag'), ' orbit and tilt'), h('span', null, h('b', null, 'Scroll'), ' zoom to cursor'), h('span', null, h('b', null, 'WASD'), ' fly'), h('span', null, h('b', null, 'Esc'), ' up a level')),
+    h('div', { class: 'hint-map', id: 'hint' }, h('span', null, h('b', null, 'Drag'), ' turn'), h('span', null, h('b', null, 'Right-drag'), ' move'), h('span', null, h('b', null, 'Scroll'), ' zoom'), h('span', null, h('b', null, 'Double-click'), ' home')),
   );
   $('#mm').addEventListener('click', mmClick);
 }
@@ -412,8 +487,37 @@ const row = (k, v, cls) => (v ? h('div', { class: 'row' + (cls ? ' ' + cls : '')
 const ext = (u, t, cls = 'btn') => h('a', { class: cls, href: u, target: '_blank', rel: 'noopener noreferrer' }, t, h('span', { class: 'arr' }, '↗'));
 const byPid = () => Object.fromEntries(S.nodes.projects.map(p => [p.id, p]));
 
+// ---------------- Tune: pick the look. Saved on this device only.
+const TUNES = [
+  { id: 'midnight', name: 'Midnight', tint: '#a9bcd6', note: 'Soft steel blue' },
+  { id: 'champagne', name: 'Champagne', tint: '#d8c6a0', note: 'Warm gold-grey' },
+  { id: 'jade', name: 'Jade', tint: '#9fcfbf', note: 'Calm green' },
+  { id: 'pearl', name: 'Pearl', tint: '#e4e7ee', note: 'Bright chrome' },
+];
+const tune = Object.assign({ id: 'midnight', glow: 0.75, gain: 0.92 }, (() => { try { return JSON.parse(localStorage.getItem('hqTune') || '{}'); } catch { return {}; } })());
+function applyTune() {
+  const t = TUNES.find(x => x.id === tune.id) || TUNES[0];
+  world.setTune({ tint: t.tint, glow: tune.glow, gain: tune.gain });
+  document.documentElement.style.setProperty('--acc', t.tint);
+  body.dataset.tune = t.id;
+  document.querySelectorAll('#tune .sw').forEach(b => b.setAttribute('aria-pressed', b.dataset.id === t.id));
+  try { localStorage.setItem('hqTune', JSON.stringify(tune)); } catch {}
+}
+function toggleTune() { const open = $('#tune').classList.toggle('open'); document.querySelector('.tune-btn').setAttribute('aria-expanded', open); }
+function tunePanel() {
+  const slider = (label, key, min, max) => h('label', { class: 'tr' }, h('span', null, label),
+    h('input', { type: 'range', min, max, step: '0.01', value: String(tune[key]), oninput: e => { tune[key] = +e.target.value; applyTune(); } }));
+  return h('div', { class: 'tune', id: 'tune', role: 'dialog', 'aria-label': 'Tune the look' },
+    h('div', { class: 'th' }, h('b', null, 'Tune'), h('button', { type: 'button', class: 'ic', 'aria-label': 'Close', onclick: toggleTune }, '×')),
+    h('div', { class: 'sws' }, TUNES.map(t => h('button', { type: 'button', class: 'sw', 'data-id': t.id, onclick: () => { tune.id = t.id; applyTune(); } }, h('i', { class: 'sw-' + t.id }), h('span', null, t.name), h('em', null, t.note)))),
+    slider('Glow', 'glow', '0.3', '1.3'), slider('Brightness', 'gain', '0.7', '1.1'),
+    h('button', { type: 'button', class: 'treset', onclick: () => { Object.assign(tune, { id: 'midnight', glow: 0.75, gain: 0.92 }); document.querySelectorAll('#tune input').forEach((el, i) => (el.value = i ? tune.gain : tune.glow)); applyTune(); } }, 'Reset'));
+}
+
+function setPanel(show) { body.classList.toggle('nopanel', !show); viewOffset(); const b = document.querySelector('.ov-btn'); if (b) b.setAttribute('aria-pressed', show); }
 function select(n) {
   S.sel = n;
+  if (innerWidth > 760) setPanel(!!n || S.ovOpen);
   stopSpeaking();
   lastCrumb = '';
   const P = $('#panel');
@@ -422,12 +526,15 @@ function select(n) {
   body.classList.toggle('sheetmin', P.classList.contains('min'));
   P.replaceChildren(...(n ? (n.type === 'district' ? districtPanel(n) : n.type === 'project' ? projectPanel(n) : kidPanel(n)) : overviewPanel()).flat().filter(Boolean));
   viewOffset();
+  if (!n && S.data) counts();
+  ticker();
   P.scrollTop = 0;
   document.querySelectorAll('#counts button').forEach(b => b.setAttribute('aria-pressed', S.filter === b.dataset.k));
 }
 const head = (kicker, title, sub, extra) => h('div', { class: 'ph' }, h('span', { class: 'pk' }, kicker), h('h2', null, title), sub ? h('p', { class: 'ps' }, sub) : null, extra,
   h('div', { class: 'pact' }, h('button', { type: 'button', class: 'ic', title: 'Read this out', 'aria-label': 'Read this out', onclick: e => speakPanel(e.currentTarget) }, svg('<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4h3l4 3V5L6 8Z" fill="currentColor"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15 5a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>')),
     S.sel ? h('button', { type: 'button', class: 'ic', title: 'Up a level', 'aria-label': 'Up a level', onclick: up1 }, '↑') : null,
+    h('button', { type: 'button', class: 'ic desk', title: 'Hide panel', 'aria-label': 'Hide panel', onclick: () => { S.ovOpen = false; setPanel(false); } }, '×'),
     h('button', { type: 'button', class: 'ic mob', 'aria-label': 'Show or hide details', onclick: () => { body.classList.toggle('sheetmin', $('#panel').classList.toggle('min')); viewOffset(); } }, '▾')));
 const sec = (title, ...kids) => h('section', { class: 'sec' }, h('h3', null, title), ...kids);
 const listBtn = (items) => h('ul', { class: 'lst' }, items.map(([s, title, sub, on]) => h('li', null, h('button', { type: 'button', onclick: on }, h('i', { class: 'dot s-' + s }), h('b', null, title), sub ? h('em', null, sub) : null))));
@@ -443,6 +550,7 @@ function overviewPanel() {
   const gh = S.gh;
   return [
     head('Overview', `${cnt('needs')} projects need you`, `${cnt('run')} running, ${cnt('build')} testing, ${cnt('idle')} with no report, across ${ps.length} projects in ${S.data.districts.length} districts. ${threads.length} Claude threads on the map.`),
+    h('div', { class: 'counts', id: 'counts', role: 'group', 'aria-label': 'Show only projects with this status' }),
     staleNote(),
     sec('Needs you', listBtn(needs.map(p => ['needs', p.ref.name, p.ref.wait, () => focus(p)]))),
     sec('Districts', listBtn(S.nodes.districts.map(d => { const pp = d.projects.map(p => p.ref); const n = pp.filter(p => p.status === 'needs').length; return [n ? 'needs' : pp.some(p => p.status === 'run') ? 'run' : 'idle', d.ref.name, `${pp.length} project${pp.length > 1 ? 's' : ''}${n ? `, ${n} need you` : ''}`, () => focus(d)]; }))),
@@ -516,11 +624,12 @@ function speakPanel(btn) {
 // ---------------- status filters
 function counts() {
   const ps = S.data.projects;
+  if (!$('#counts')) return;
   $('#counts').replaceChildren(...['needs', 'run', 'build', 'idle'].map(k => h('button', { type: 'button', 'data-k': k, 'aria-pressed': S.filter === k, onclick: () => { S.filter = S.filter === k ? null : k; applyFilter(); select(S.sel); } },
     h('i', { class: 'dot s-' + k }), h('b', null, ps.filter(p => p.status === k).length), h('span', null, st(k).l))));
 }
 function applyFilter() {
-  S.nodes.projects.forEach(pn => { const on = !S.filter || pn.ref.status === S.filter; pn.obj.visible = true; pn.edges.material.opacity = on ? 0.9 : 0.12; pn.halo.material.opacity = on ? 0.9 : 0.1; pn.body.material = on ? world.padMat : dimChrome; });
+  S.nodes.projects.forEach(pn => { const on = !S.filter || pn.ref.status === S.filter; pn.obj.visible = true; pn.edges.material.opacity = on ? 0.9 : 0.12; pn.halo.material.opacity = on ? 0.9 : 0.1; pn.body.material.opacity = on ? 0.18 : 0.03; });
   document.querySelectorAll('#counts button').forEach(b => b.setAttribute('aria-pressed', S.filter === b.dataset.k));
 }
 const dimChrome = new THREE.MeshStandardMaterial({ color: '#202228', metalness: 0.9, roughness: 0.5 });
@@ -576,7 +685,7 @@ function drawMinimap() {
   for (let r = 1; r <= 3; r++) { x.beginPath(); x.arc(W / 2, W / 2, W / 2 * r / 3.2, 0, 7); x.stroke(); }
   S.nodes.districts.forEach(d => {
     const [cx, cy] = P(d.pos); x.beginPath();
-    for (let i = 0; i <= 6; i++) { const a = i * Math.PI / 3; const px = cx + Math.sin(a) * d.r * MM.s, py = cy + Math.cos(a) * d.r * MM.s; i ? x.lineTo(px, py) : x.moveTo(px, py); }
+    x.arc(cx, cy, d.r * MM.s, 0, Math.PI * 2);
     x.fillStyle = 'rgba(20,22,28,.85)'; x.fill(); x.strokeStyle = S.sel && (S.sel === d || S.sel.district === d || S.sel.project?.district === d) ? 'rgba(255,255,255,.95)' : 'rgba(230,235,245,.45)'; x.stroke();
     x.beginPath(); x.moveTo(cx, cy); x.lineTo(W / 2, W / 2); x.strokeStyle = 'rgba(255,255,255,.18)'; x.stroke();
   });
@@ -641,11 +750,12 @@ async function getJSON(u, ms = 6000) {
 }
 
 function rebuild() {
+  edgeEls.clear(); $('#edges')?.replaceChildren();
   const merged = mergeGitHub(S.raw, S.gh);
   S.data = merged;
   const selId = S.sel?.id;
   S.nodes = layout(merged);
-  LEVEL_DIST[1] = Math.max(560, S.nodes.extent * 2.6) * portrait(); MAX_D = LEVEL_DIST[1] * 1.45;
+  LEVEL_DIST[1] = Math.max(560, S.nodes.extent * (innerWidth / innerHeight > 2 ? 2.45 : 2.85)) * portrait(); MAX_D = LEVEL_DIST[1] * 1.45;
   world.build(merged, S.nodes);
   world.setReveal(S.mode === 'map' ? 1 : 0);
   buildLabels(); counts(); applyFilter(); freshChips();
@@ -657,6 +767,7 @@ function rebuild() {
 
 async function boot() {
   shell();
+  applyTune();
   body.classList.add('sphere');
   const resize = () => { world.resize(innerWidth, innerHeight); viewOffset(); off.x = off.tx; off.y = off.ty; }; addEventListener('resize', resize); resize();
   applyCam();
@@ -698,12 +809,13 @@ function loop(t) {
   world.tick(dt, S.mode === 'sphere', cam.d);
   world.render();
   updateNav();
-  placeLabels();
+  placeLabels(); edgeMarkers(); callout();
   if ((mmT += dt) > 0.1) { mmT = 0; drawMinimap(); }
 }
 
 // logged out: the ball spins and scans while the login card asks who you are
 function bootLocked() {
+  { const t = TUNES.find(x => x.id === tune.id) || TUNES[0]; world.setTune({ tint: t.tint, glow: tune.glow, gain: tune.gain }); document.documentElement.style.setProperty('--acc', t.tint); }
   body.classList.add('sphere');
   const resize = () => world.resize(innerWidth, innerHeight); addEventListener('resize', resize); resize();
   const T = new THREE.Vector3(0, BALL_Y - (innerWidth < 760 ? 20 : 15), 0); cam.t.copy(T); goal.t.copy(T);
