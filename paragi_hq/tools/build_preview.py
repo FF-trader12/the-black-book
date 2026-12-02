@@ -41,7 +41,7 @@ def lab(out, gh_path=None):
     html = f"""<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Paragi HQ preview</title><style>{css}</style></head>
-<body class="lab" data-api="/hq/api/map" data-gh="/hq/api/github" data-classic="#" data-mark="{mark}" data-demo="1">
+<body class="lab" data-api="/hq/api/map" data-gh="/hq/api/github" data-classic="#" data-mark="{mark}" data-demo="1" data-city="1">
 {body}<script type="application/json" id="hq-static">{payload(gh_path)}</script>
 <script>{js}</script>
 </body></html>"""
