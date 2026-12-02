@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @pytest.fixture(autouse=True)
 def env(monkeypatch):
-    for k in ("HQ_GITHUB_TOKEN", "HQ_GITHUB_FIXTURE", "HQ_MAP_JSON", "PARAGI_DEMO"):
+    for k in ("HQ_GITHUB_TOKEN", "GITHUB_TOKEN", "HQ_GITHUB_FIXTURE", "HQ_MAP_JSON", "PARAGI_DEMO"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SECRET_KEY", "test-secret")
     monkeypatch.setenv("ADMIN_USERNAME", "boss")
@@ -179,7 +179,7 @@ def fake_github(calls):
 def test_github_layer_maps_repos_and_never_leaks_the_token(admin, monkeypatch):
     calls = []
     monkeypatch.setattr(github_live.requests, "get", fake_github(calls))
-    monkeypatch.setenv("HQ_GITHUB_TOKEN", "ghp_supersecret")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_supersecret")
     r = admin.get("/hq/api/github")
     j = r.get_json()
     assert j["ok"] and j["authenticated"] and j["repos"][0]["project"] == "site"

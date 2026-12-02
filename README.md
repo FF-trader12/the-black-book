@@ -62,7 +62,7 @@ money or a setting.
 - **Project data:** `paragi_hq/data/map.json`, built from the Paragi Command Centre snapshot by
   `node paragi_hq/tools/build_map_data.mjs`. Set `HQ_MAP_JSON` to point at a newer file without a deploy. Older than 48
   hours is flagged as stale on screen.
-- **Live GitHub (optional):** add `HQ_GITHUB_TOKEN` (a read-only fine-grained token) in Render to include private repos.
+- **Live GitHub (optional):** add `GITHUB_TOKEN` (or `HQ_GITHUB_TOKEN`): a fine-grained token with read-only Contents, Pull requests and Metadata on your repos, in Render to include private repos.
   Without it only public repos show. `HQ_GITHUB_OWNER` defaults to `FF-trader12`. Map repos to projects in
   `paragi_hq/github_live.py` (`REPO_PROJECT`).
 - **Demo figures:** `?demo=1` or `PARAGI_DEMO=1` masks every money, percent and score figure (for screenshots).

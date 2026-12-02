@@ -5,7 +5,7 @@ bot, money or a setting. Data comes from:
   * paragi_hq/data/map.json: the Paragi Command Centre snapshot (projects, threads, skills, links). Rebuild it with
     `node paragi_hq/tools/build_map_data.mjs`, or point HQ_MAP_JSON at a newer file (hook for a scheduled refresh).
   * GitHub, live: repos, open PRs and recent commits for HQ_GITHUB_OWNER (default FF-trader12), read server-side with
-    the optional read-only token HQ_GITHUB_TOKEN set in the host settings. Cached for a few minutes.
+    the optional read-only token GITHUB_TOKEN (or HQ_GITHUB_TOKEN) set in the host settings. Cached for a few minutes.
 The AI brain is not connected yet: /hq/api/ask answers with a clear "not connected" placeholder (see brain.py).
 """
 import json

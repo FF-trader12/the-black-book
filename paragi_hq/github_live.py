@@ -1,6 +1,6 @@
 """Live GitHub layer for Paragi HQ: repos, open PRs and latest commits for one owner. Read-only, server-side.
 
-Uses HQ_GITHUB_TOKEN (a read-only fine-grained token the owner adds in the host settings) when present; without it, only
+Uses HQ_GITHUB_TOKEN or GITHUB_TOKEN (a read-only fine-grained token the owner adds in the host settings) when present; without it, only
 public repos are visible and GitHub's free unauthenticated limit applies, so results are cached. The token never leaves
 the server and is never put in a response.
 """
@@ -57,7 +57,7 @@ def fetch(owner, token):
 
 def snapshot(now=None):
     owner = os.getenv("HQ_GITHUB_OWNER", "FF-trader12")
-    token = os.getenv("HQ_GITHUB_TOKEN", "").strip()
+    token = (os.getenv("HQ_GITHUB_TOKEN") or os.getenv("GITHUB_TOKEN") or "").strip()
     now = now or time.time()
     fixture = os.getenv("HQ_GITHUB_FIXTURE", "").strip()  # local testing and demo screenshots only
     if fixture:

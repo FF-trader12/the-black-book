@@ -38,7 +38,8 @@ const world = new World($('#gl'));
 const SPHERE_T = new THREE.Vector3(0, BALL_Y - 9, 0);
 const BALL_C = new THREE.Vector3(0, BALL_Y, 0);
 const cam = { t: SPHERE_T.clone(), d: 130, yaw: 0.5, pitch: 0.16 };
-const goal = { t: SPHERE_T.clone(), d: 82, yaw: 0.5, pitch: 0.16 };
+const SPHERE_D = innerWidth < innerHeight ? 118 : 82;
+const goal = { t: SPHERE_T.clone(), d: SPHERE_D, yaw: 0.5, pitch: 0.16 };
 let glide = 5, flight = null, lastInput = performance.now();
 const lerp = (a, b, k) => a + (b - a) * k;
 const clamp01 = x => Math.max(0, Math.min(1, x));
@@ -76,6 +77,7 @@ function stepCam(dt) {
   applyCam();
 }
 function takeOver() { lastInput = performance.now(); if (flight && !flight.locked) { flight = null; syncGoal(); } return !flight; }
+const portrait = () => Math.min(2.2, Math.max(1, 0.95 / (innerWidth / innerHeight))); // fit the map on tall screens
 const pitchFor = d => (d > 480 ? 1.0 : d > 150 ? 0.88 : d > 52 ? 0.78 : 0.7);
 function flyTo(pos, d, opts = {}) {
   lastInput = performance.now();
@@ -133,7 +135,7 @@ function enterSphere() {
   if (S.mode === 'sphere') return;
   S.mode = 'sphere'; body.classList.add('sphere', 'travel'); body.classList.remove('map'); viewOffset();
   select(null);
-  const A = snap(), B = { t: SPHERE_T.clone(), d: 82, pitch: 0.16, yaw: A.yaw - 0.85 }, inside = 18, r0 = revealT;
+  const A = snap(), B = { t: SPHERE_T.clone(), d: SPHERE_D, pitch: 0.16, yaw: A.yaw - 0.85 }, inside = 18, r0 = revealT;
   const path = t => {
     const a = ease(sstep(0, 0.66, t)), b = ease(sstep(0.62, 1, t));
     return {
@@ -157,7 +159,7 @@ const ndc = (x, y) => { const r = cv.getBoundingClientRect(); return [((x - r.le
 function zoomAt(factor, cx, cy) {
   if (S.mode === 'sphere') {
     if (!takeOver()) return;
-    goal.d = Math.min(160, goal.d * factor); glide = 5;
+    goal.d = Math.min(SPHERE_D * 1.9, goal.d * factor); glide = 5;
     if (goal.d < 44) enterMap();
     return;
   }
@@ -416,6 +418,8 @@ function select(n) {
   lastCrumb = '';
   const P = $('#panel');
   P.classList.toggle('open', true);
+  if (innerWidth <= 760) P.classList.toggle('min', !n); // phone: the overview sheet starts tucked away so the map shows
+  body.classList.toggle('sheetmin', P.classList.contains('min'));
   P.replaceChildren(...(n ? (n.type === 'district' ? districtPanel(n) : n.type === 'project' ? projectPanel(n) : kidPanel(n)) : overviewPanel()).flat().filter(Boolean));
   viewOffset();
   P.scrollTop = 0;
@@ -424,7 +428,7 @@ function select(n) {
 const head = (kicker, title, sub, extra) => h('div', { class: 'ph' }, h('span', { class: 'pk' }, kicker), h('h2', null, title), sub ? h('p', { class: 'ps' }, sub) : null, extra,
   h('div', { class: 'pact' }, h('button', { type: 'button', class: 'ic', title: 'Read this out', 'aria-label': 'Read this out', onclick: e => speakPanel(e.currentTarget) }, svg('<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 8v4h3l4 3V5L6 8Z" fill="currentColor"/><path d="M13 7.5a3.5 3.5 0 0 1 0 5M15 5a7 7 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.4"/></svg>')),
     S.sel ? h('button', { type: 'button', class: 'ic', title: 'Up a level', 'aria-label': 'Up a level', onclick: up1 }, '↑') : null,
-    h('button', { type: 'button', class: 'ic mob', 'aria-label': 'Show or hide details', onclick: () => $('#panel').classList.toggle('min') }, '▾')));
+    h('button', { type: 'button', class: 'ic mob', 'aria-label': 'Show or hide details', onclick: () => { body.classList.toggle('sheetmin', $('#panel').classList.toggle('min')); viewOffset(); } }, '▾')));
 const sec = (title, ...kids) => h('section', { class: 'sec' }, h('h3', null, title), ...kids);
 const listBtn = (items) => h('ul', { class: 'lst' }, items.map(([s, title, sub, on]) => h('li', null, h('button', { type: 'button', onclick: on }, h('i', { class: 'dot s-' + s }), h('b', null, title), sub ? h('em', null, sub) : null))));
 
@@ -626,7 +630,7 @@ function freshChips() {
   const g = $('#ghchip'), gh = S.gh;
   if (!gh) { g.replaceChildren(h('i', { class: 'dot s-idle' }), 'GitHub…'); return; }
   g.replaceChildren(...[h('i', { class: 'dot ' + (gh.ok ? 's-run' : 's-needs') }), gh.ok ? `GitHub live · ${gh.repos.length} repos` : 'GitHub offline', gh.ok && !gh.authenticated ? h('b', null, ' · public only') : null].filter(Boolean));
-  g.title = gh.ok ? `Fetched ${fmt(gh.fetched_at)}${gh.authenticated ? '' : '. Add HQ_GITHUB_TOKEN in Render to include private repos.'}` : (gh.error || 'GitHub unreachable');
+  g.title = gh.ok ? `Fetched ${fmt(gh.fetched_at)}${gh.authenticated ? '' : '. Add GITHUB_TOKEN in Render to include private repos.'}` : (gh.error || 'GitHub unreachable');
 }
 
 const STATIC = (() => { const el = document.getElementById('hq-static'); return el ? JSON.parse(el.textContent) : null; })(); // review preview only
@@ -641,7 +645,7 @@ function rebuild() {
   S.data = merged;
   const selId = S.sel?.id;
   S.nodes = layout(merged);
-  LEVEL_DIST[1] = Math.max(560, S.nodes.extent * 2.6); MAX_D = LEVEL_DIST[1] * 1.45;
+  LEVEL_DIST[1] = Math.max(560, S.nodes.extent * 2.6) * portrait(); MAX_D = LEVEL_DIST[1] * 1.45;
   world.build(merged, S.nodes);
   world.setReveal(S.mode === 'map' ? 1 : 0);
   buildLabels(); counts(); applyFilter(); freshChips();

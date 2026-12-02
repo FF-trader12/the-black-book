@@ -218,10 +218,10 @@ export class World {
     const core = this.core = new THREE.Group();
     const plinth = new THREE.Mesh(new THREE.CylinderGeometry(18, 21, 3, 6), this.padMat);
     plinth.position.y = 1.5;
-    core.add(plinth);
+    core.add(plinth); this.plinth = plinth;
     const top = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.CylinderGeometry(18, 21, 3, 6)), new THREE.LineBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.85 }));
     top.position.y = 1.5;
-    core.add(top);
+    core.add(top); this.plinthTop = top;
     const tk = new THREE.LineSegments(ticks(26, 120, 1.4, 0.15), new THREE.LineBasicMaterial({ color: '#dfe3ea', transparent: true, opacity: 0.45 }));
     core.add(tk); this.coreTicks = tk;
     const tk2 = new THREE.LineSegments(ticks(34, 60, 0.8, 0.15), new THREE.LineBasicMaterial({ color: '#dfe3ea', transparent: true, opacity: 0.25 }));
@@ -455,6 +455,7 @@ export class World {
     const sy = Math.sin(t * 0.9) * BALL_R * 0.92, sr = Math.sqrt(Math.max(0.01, BALL_R * BALL_R - sy * sy)) * 1.02;
     this.scan.position.y = sy; this.scan.scale.set(sr, sr, 1); this.scanDisc.position.y = sy; this.scanDisc.scale.set(sr, sr, 1);
     this.sats.visible = sphereMode || this.reveal < 0.5;
+    this.plinth.visible = this.plinthTop.visible = this.reveal > 0.15; // the ball floats free until the map is built
     const cd = this.camera.position.distanceTo(this.ball.position);
     this.ballCore.visible = cd > 20; // fly through the ball cleanly
     this.ballPts.material.uniforms.uOpacity.value = Math.min(1, Math.max(0.15, (cd - 8) / 20));
