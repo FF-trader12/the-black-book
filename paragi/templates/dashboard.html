@@ -1,0 +1,106 @@
+{% extends "base.html" %}
+{% block title %}Command deck · Paragi Ltd{% endblock %}
+{% block body_class %}deck{% endblock %}
+{% block body %}
+<header class="topbar">
+  <a class="brand" href="{{ url_for('dashboard') }}" aria-label="Paragi Ltd home">
+    <img src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt="">
+    <span class="brand-word">PARAGI</span>
+  </a>
+  <nav class="nav" aria-label="Sections">
+    <a class="nav-item active" href="{{ url_for('dashboard') }}" aria-current="page">Overview</a>
+    {% if has_blueprint('hq') %}<a class="nav-item" href="/hq">Paragi HQ</a>{% endif %}
+  </nav>
+  <div class="topbar-right">
+    <span class="clock" id="clock" title="UK time">--:--</span>
+    <button class="btn-ghost" id="refresh" type="button" title="Fetch fresh numbers"><span class="spin" aria-hidden="true">↻</span><span id="updated">Updated just now</span></button>
+    <form method="post" action="{{ url_for('logout') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button class="btn-ghost" type="submit">Sign out</button>
+    </form>
+  </div>
+</header>
+
+<main class="page">
+  <div class="page-head">
+    <div>
+      <p class="eyebrow">Paragi Ltd · Command deck</p>
+      <h1 id="period">This week</h1>
+    </div>
+    <div class="page-head-right" id="health"></div>
+  </div>
+
+  <div id="demo-banner" class="notice" hidden><span class="notice-tag">Sample data</span>These figures are for preview only and are not real Paragi numbers.</div>
+
+  <section class="kpis panel" aria-label="Paragi totals this week">
+    <button class="kpi" data-metric="money_in" type="button"><span class="kpi-label">Money in</span><span class="kpi-value" id="t-in">—</span><span class="kpi-delta" id="t-in-d"></span></button>
+    <button class="kpi" data-metric="money_out" type="button"><span class="kpi-label">Money out</span><span class="kpi-value" id="t-out">—</span><span class="kpi-delta" id="t-out-d"></span></button>
+    <button class="kpi" data-metric="net" type="button"><span class="kpi-label">Net</span><span class="kpi-value" id="t-net">—</span><span class="kpi-delta" id="t-net-d"></span></button>
+    <div class="kpi kpi-trend"><span class="kpi-label">Daily net, all businesses</span><div id="t-trend" class="kpi-chart"></div><span class="kpi-delta" id="t-partial"></span></div>
+  </section>
+
+  <div class="grid">
+    <section class="panel ledger" aria-labelledby="biz-h">
+      <div class="panel-head">
+        <h2 id="biz-h">Businesses</h2>
+        <div class="seg" role="group" aria-label="Sort businesses">
+          <button type="button" data-sort="" class="on">Default</button>
+          <button type="button" data-sort="money_in">In</button>
+          <button type="button" data-sort="money_out">Out</button>
+          <button type="button" data-sort="net">Net</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="biz" id="biz-table">
+          <thead><tr>
+            <th scope="col">Business</th><th scope="col">Status</th>
+            <th scope="col" class="r">In</th><th scope="col" class="r">Out</th><th scope="col" class="r">Net</th>
+            <th scope="col" class="r">vs last week</th><th scope="col" class="trend-col">14 days</th><th scope="col" class="r">W / L</th><th scope="col" aria-label="Open"></th>
+          </tr></thead>
+          <tbody id="biz-rows"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel needs" aria-labelledby="needs-h">
+      <div class="panel-head"><h2 id="needs-h">Needs you</h2><span class="count" id="needs-count"></span></div>
+      <ul class="feed" id="needs"></ul>
+    </section>
+
+    <section class="panel wl" aria-labelledby="wl-h">
+      <div class="panel-head">
+        <h2 id="wl-h">Wins and losses</h2>
+        <div class="seg" role="tablist" aria-label="Show">
+          <button type="button" role="tab" data-wl="wins" class="on" aria-selected="true">Wins</button>
+          <button type="button" role="tab" data-wl="losses" aria-selected="false">Losses</button>
+        </div>
+      </div>
+      <ul class="feed" id="wl"></ul>
+    </section>
+
+    <section class="panel links" aria-labelledby="links-h">
+      <div class="panel-head"><h2 id="links-h">Quick links</h2></div>
+      <div class="link-groups" id="links"></div>
+    </section>
+  </div>
+</main>
+
+<footer class="foot">
+  <span>Read-only view of each business's own data. Not financial advice. Paragi does not sell signals.</span>
+  <span class="ver">v{{ version }}</span>
+</footer>
+
+<div class="drawer-scrim" id="scrim" hidden></div>
+<aside class="drawer" id="drawer" aria-hidden="true" aria-labelledby="d-title" role="dialog">
+  <button class="drawer-close" id="drawer-close" type="button" aria-label="Close">×</button>
+  <div id="drawer-body"></div>
+</aside>
+<div class="tooltip" id="tooltip" role="status" hidden></div>
+
+<noscript><p class="notice">Turn on JavaScript to see the dashboard.</p></noscript>
+<script id="initial-data" type="application/json">{{ data|tojson }}</script>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='fx.js') }}?v=2" defer></script>
+<script src="{{ url_for('static', filename='paragi.js') }}?v=2" defer></script>
+{% endblock %}
