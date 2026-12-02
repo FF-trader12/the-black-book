@@ -32,11 +32,11 @@ def lab(out, gh_path=None):
     """The current HQ page (Oracle-engine command map)."""
     css = (HQ / "static/lab/lab.css").read_text()
     css = re.sub(r"url\(\.\./fonts/([^)]+)\)", lambda m: f"url({b64(HQ / 'static/fonts' / m.group(1), 'font/woff2')})", css)
-    tpl = (HQ / "templates/hq_lab.html").read_text()
+    tpl = (HQ / "templates/hq_lab.html").read_text().replace('{% include "_pg_intro.html" %}', (HQ / "templates/_pg_intro.html").read_text())
     body = tpl[tpl.index('<div id="pg-intro"'):tpl.index("<noscript>")]
     mark = b64(ROOT / "paragi/static/img/paragi-mark.png", "image/png")
     body = re.sub(r"\{\{ url_for\('static', filename='img/paragi-mark.png'\) \}\}", mark, body)
-    body = body.replace('href="/"', 'href="#"')
+    body = re.sub(r'<form class="ho-out".*?</form>', '', body, flags=re.S)
     js = "\n".join((HQ / "static/lab" / f).read_text() for f in ("galaxy.js", "hqlab.js")).replace("</script", "<\\/script")
     html = f"""<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">

@@ -224,3 +224,19 @@ def test_new_templates_fit_the_strict_csp():
     for f in ("galaxy.js", "hqlab.js", "gate.js", "lab.css"):
         txt = (ROOT / "paragi_hq/static/lab" / f).read_text()
         assert "googleapis" not in txt and "cdn." not in txt, f
+
+
+def test_lock_signs_out_and_shows_the_standby_screen(admin):
+    html = admin.get("/hq/").get_data(as_text=True)
+    assert 'aria-label="Lock HQ"' in html and 'aria-label="Sign out"' in html
+    token = re.search(r'name="csrf" value="([^"]+)"', html).group(1)
+    r = admin.post("/logout", data={"csrf": token, "from": "lock"})
+    assert r.status_code == 302 and r.headers["Location"].endswith("/hq/?standby=1")
+    assert admin.get("/hq/api/map").status_code == 401
+    page = admin.get("/hq/?standby=1").get_data(as_text=True)
+    assert 'id="pg-standby"' in page and 'id="gate"' in page and "data-api" not in page
+
+
+def test_home_page_is_hq_after_login(admin):
+    r = admin.get("/")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/hq/")
