@@ -1,0 +1,1879 @@
+{
+ "name": "Paragi HQ",
+ "snapshot": "2026-11-28T23:45:00Z",
+ "source": "Paragi Command Centre snapshot (HQ records, Racing Desk daily runs, each project's status page, Paragi Studio HQ)",
+ "note": "Paper money and tests only. Nothing here is financial advice.",
+ "districts": [
+  {
+   "id": "hq",
+   "name": "Paragi HQ",
+   "tag": "Head office",
+   "lead": "hq"
+  },
+  {
+   "id": "fiby",
+   "name": "FIBY",
+   "tag": "Trading desks and fibytrades.com",
+   "lead": "fiby"
+  },
+  {
+   "id": "studio",
+   "name": "Studio",
+   "tag": "Reels, clips and motion",
+   "lead": "studio"
+  },
+  {
+   "id": "webly",
+   "name": "Webly",
+   "tag": "Websites for local businesses",
+   "lead": "webly"
+  },
+  {
+   "id": "fiverr",
+   "name": "Fiverr",
+   "tag": "Bot and indicator gigs",
+   "lead": "fiverr"
+  },
+  {
+   "id": "betting",
+   "name": "Betting",
+   "tag": "Matched betting and racing",
+   "lead": "bet"
+  }
+ ],
+ "projects": [
+  {
+   "id": "hq",
+   "name": "Paragi HQ",
+   "district": "hq",
+   "big": true,
+   "status": "needs",
+   "now": "Top manager. Runs the Monday 09:17 board and usage review and the Racing Desk daily run at 10:37.",
+   "best": "Skills toolkit built: 11 own skills, 4 mods and vetted picks.",
+   "next": "Board review on Monday 30 Nov.",
+   "wait": "Your OK to move 3 unused skills aside, and to save 3 proposed skills.",
+   "links": [
+    {
+     "label": "Paragi Board",
+     "url": "https://claude.ai/artifact/RW6cmjag5sfSPQKGTFNKf4"
+    }
+   ],
+   "claude": null,
+   "source": "HQ records, 28 Nov",
+   "live_agents": 7,
+   "metrics": [
+    {
+     "label": "Money in and out this week",
+     "value": "Not reported",
+     "tone": "",
+     "note": "No business has filled in money on the Paragi Board yet. No paid tools switched on."
+    }
+   ],
+   "children": [
+    {
+     "id": "hq.schedule.board-and-usage-review.0",
+     "kind": "schedule",
+     "name": "Board and usage review",
+     "status": "sched",
+     "role": "Mondays 09:17",
+     "detail": "Next: Mon 30 Nov, includes ideas"
+    },
+    {
+     "id": "hq.thread.build-all-projects-command-centre.1",
+     "kind": "thread",
+     "name": "Build all-projects command centre",
+     "status": "working",
+     "role": "HQ agent thread",
+     "at": "2026-11-28T23:50:00Z"
+    },
+    {
+     "id": "hq.thread.review-general-purpose-skills.2",
+     "kind": "thread",
+     "name": "Review general-purpose skills",
+     "status": "needs",
+     "role": "HQ agent thread",
+     "at": "2026-11-28T23:01:58Z"
+    },
+    {
+     "id": "hq.thread.size-up-instagram-reel-idea.3",
+     "kind": "thread",
+     "name": "Size up Instagram reel idea",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-28T23:24:52Z"
+    },
+    {
+     "id": "hq.thread.size-up-watch-flipping-profits.4",
+     "kind": "thread",
+     "name": "Size up watch flipping profits",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-28T21:34:47Z"
+    },
+    {
+     "id": "hq.thread.racing-desk-daily-run-28-nov.5",
+     "kind": "thread",
+     "name": "Racing Desk daily run, 28 Nov",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-28T10:59:47Z"
+    },
+    {
+     "id": "hq.thread.racing-desk-daily-run-27-nov.6",
+     "kind": "thread",
+     "name": "Racing Desk daily run, 27 Nov",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-27T10:53:08Z"
+    },
+    {
+     "id": "hq.thread.build-motion-and-3d-skill.7",
+     "kind": "thread",
+     "name": "Build motion and 3D skill",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-27T09:53:53Z"
+    },
+    {
+     "id": "hq.thread.design-agent-setup-across-projects.8",
+     "kind": "thread",
+     "name": "Design agent setup across projects",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-26T20:16:38Z"
+    },
+    {
+     "id": "hq.thread.speed-up-3d-reel-renders.9",
+     "kind": "thread",
+     "name": "Speed up 3D reel renders",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-26T16:16:52Z"
+    },
+    {
+     "id": "hq.thread.find-swing-trading-bot-skills.10",
+     "kind": "thread",
+     "name": "Find swing trading bot skills",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-26T16:08:53Z"
+    },
+    {
+     "id": "hq.thread.build-side-panel-mod.11",
+     "kind": "thread",
+     "name": "Build side panel mod",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-26T14:10:48Z"
+    },
+    {
+     "id": "hq.thread.set-up-fiby-memes-bot-repo.12",
+     "kind": "thread",
+     "name": "Set up FIBY Memes bot repo",
+     "status": "needs",
+     "role": "HQ agent thread",
+     "at": "2026-11-26T14:04:40Z"
+    },
+    {
+     "id": "hq.thread.find-free-marketplace-items-to-resell.13",
+     "kind": "thread",
+     "name": "Find free Marketplace items to resell",
+     "status": "needs",
+     "role": "HQ agent thread",
+     "at": "2026-11-25T21:24:02Z"
+    },
+    {
+     "id": "hq.thread.find-clipping-sources-for-tiktok.14",
+     "kind": "thread",
+     "name": "Find clipping sources for TikTok",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-25T20:42:23Z"
+    },
+    {
+     "id": "hq.thread.check-ghostscript-flaw-on-render.15",
+     "kind": "thread",
+     "name": "Check Ghostscript flaw on Render",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-25T19:56:16Z"
+    },
+    {
+     "id": "hq.thread.build-the-paragi-skills-toolkit.16",
+     "kind": "thread",
+     "name": "Build the Paragi skills toolkit",
+     "status": "needs",
+     "role": "HQ agent thread",
+     "at": "2026-11-25T14:47:31Z"
+    },
+    {
+     "id": "hq.thread.plan-claude-skills-for-paragi.17",
+     "kind": "thread",
+     "name": "Plan Claude skills for Paragi",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-25T12:43:14Z"
+    },
+    {
+     "id": "hq.thread.build-research-and-fable-advisor-skills.18",
+     "kind": "thread",
+     "name": "Build research and Fable advisor skills",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-25T07:56:50Z"
+    },
+    {
+     "id": "hq.thread.set-up-savvy-progress-mod.19",
+     "kind": "thread",
+     "name": "Set up Savvy Progress mod",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-24T22:49:00Z"
+    },
+    {
+     "id": "hq.thread.summarise-claude-mods-youtube-video.20",
+     "kind": "thread",
+     "name": "Summarise Claude mods YouTube video",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-24T21:23:37Z"
+    },
+    {
+     "id": "hq.thread.create-swing-trades-github-repo.21",
+     "kind": "thread",
+     "name": "Create Swing Trades GitHub repo",
+     "status": "needs",
+     "role": "HQ agent thread",
+     "at": "2026-11-24T17:20:22Z"
+    },
+    {
+     "id": "hq.thread.build-youtube-video-watching-skill.22",
+     "kind": "thread",
+     "name": "Build YouTube video watching skill",
+     "status": "needs",
+     "role": "HQ agent thread",
+     "at": "2026-11-24T14:38:31Z"
+    },
+    {
+     "id": "hq.thread.build-meme-coin-trenching-bot.23",
+     "kind": "thread",
+     "name": "Build meme coin trenching bot",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-24T00:29:57Z"
+    },
+    {
+     "id": "hq.thread.set-up-paragi-board-doc.24",
+     "kind": "thread",
+     "name": "Set up Paragi Board doc",
+     "status": "done",
+     "role": "HQ agent thread",
+     "at": "2026-11-23T23:45:58Z"
+    },
+    {
+     "id": "hq.idea.ai-runs-your-admin.25",
+     "kind": "idea",
+     "name": "AI runs your admin",
+     "status": "new",
+     "role": "Idea to review",
+     "detail": "Set-up service selling a JARVIS-style AI assistant to small businesses, via Webly or Fiverr.",
+     "ask": "To check: demand, price, what we would build."
+    },
+    {
+     "id": "hq.idea.business-idea-reel-1.26",
+     "kind": "idea",
+     "name": "Business idea reel 1",
+     "status": "new",
+     "role": "Idea to review",
+     "detail": "Instagram reel you saved. Not watched yet.",
+     "url": "https://www.instagram.com/reel/DduXE40NFMp/",
+     "urlLabel": "Open the reel"
+    },
+    {
+     "id": "hq.idea.business-idea-reel-2.27",
+     "kind": "idea",
+     "name": "Business idea reel 2",
+     "status": "new",
+     "role": "Idea to review",
+     "detail": "Instagram reel you sent on 28 Nov. Not watched yet.",
+     "url": "https://www.instagram.com/reel/Df5zn3vOBeF/",
+     "urlLabel": "Open the reel"
+    },
+    {
+     "id": "hq.idea.claude-trading-bot-on-a-broker.28",
+     "kind": "idea",
+     "name": "Claude trading bot on a broker",
+     "status": "new",
+     "role": "Idea to review",
+     "detail": "23-min X video (1 Dec): a trader uses Claude Code to build a stock bot on Interactive Brokers that scans S&P 500 gappers and places orders. Fits FIBY Markets / S&P.",
+     "ask": "Parked. No test or spend until you say.",
+     "url": "https://x.com/vmontsur/status/2127515120188489925",
+     "urlLabel": "Open the video"
+    },
+    {
+     "id": "hq.idea.marketplace-flipping.29",
+     "kind": "idea",
+     "name": "Marketplace flipping",
+     "status": "researched",
+     "role": "Idea to review",
+     "detail": "Free Marketplace finds via Meta Muse, resold on eBay. Go if £30+ is left and it pays £15+ an hour.",
+     "ask": "You: test whether Muse searches UK Marketplace.",
+     "url": "https://claude.ai/artifact/LBpJ5jFPRKHEvUTAfARsvp",
+     "urlLabel": "Plan"
+    },
+    {
+     "id": "hq.idea.watch-flipping.30",
+     "kind": "idea",
+     "name": "Watch flipping",
+     "status": "parked",
+     "role": "Idea to review",
+     "detail": "About £100–650 profit per flip. Taxed as trading income.",
+     "ask": "Held by you on 28 Nov.",
+     "url": "https://claude.ai/artifact/G9qNfdiuLYCd7mygQ6aLKs",
+     "urlLabel": "Report"
+    },
+    {
+     "id": "hq.agent.results-auditor.31",
+     "kind": "agent",
+     "name": "Results auditor",
+     "status": "plan",
+     "role": "Planned helper agent",
+     "detail": "Checks FIBY desk and Betting results"
+    },
+    {
+     "id": "hq.agent.site-reviewer.32",
+     "kind": "agent",
+     "name": "Site reviewer",
+     "status": "plan",
+     "role": "Planned helper agent",
+     "detail": "Reviews Webly and fibytrades.com pages"
+    },
+    {
+     "id": "hq.agent.copy-checker.33",
+     "kind": "agent",
+     "name": "Copy checker",
+     "status": "plan",
+     "role": "Planned helper agent",
+     "detail": "Checks Webly, Fiverr and Studio copy"
+    },
+    {
+     "id": "hq.update.second-business-idea-reel-saved-for-review.34",
+     "kind": "update",
+     "name": "Second business idea reel saved for review.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-28T23:40:00Z"
+    },
+    {
+     "id": "hq.update.general-skills-review-done-3-skills-to-drop-awai.35",
+     "kind": "update",
+     "name": "General skills review done: 3 skills to drop await your OK.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-28T23:01:00Z"
+    },
+    {
+     "id": "hq.update.watch-flipping-researched-then-parked-by-you.36",
+     "kind": "update",
+     "name": "Watch flipping researched, then parked by you.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-28T21:34:00Z"
+    },
+    {
+     "id": "hq.update.motion-and-3d-skill-built-for-studio.37",
+     "kind": "update",
+     "name": "Motion and 3D skill built for Studio.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-27T09:53:00Z"
+    },
+    {
+     "id": "hq.update.faster-3d-render-plan-handed-to-studio.38",
+     "kind": "update",
+     "name": "Faster 3D render plan handed to Studio.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-26T16:16:00Z"
+    },
+    {
+     "id": "hq.update.marketplace-flipping-plan-written.39",
+     "kind": "update",
+     "name": "Marketplace flipping plan written.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-25T21:24:00Z"
+    },
+    {
+     "id": "hq.skill.paragi-board-review.40",
+     "kind": "skill",
+     "name": "paragi-board-review",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "hq.skill.task-inbox-router.41",
+     "kind": "skill",
+     "name": "task-inbox-router",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "hq.skill.paragi-records.42",
+     "kind": "skill",
+     "name": "paragi-records",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiby",
+      "bet",
+      "racing"
+     ]
+    },
+    {
+     "id": "hq.skill.paragi-brand-kit.43",
+     "kind": "skill",
+     "name": "paragi-brand-kit",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "studio"
+     ]
+    },
+    {
+     "id": "hq.skill.opus-research.44",
+     "kind": "skill",
+     "name": "opus-research",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "hq.skill.fable-advisor.45",
+     "kind": "skill",
+     "name": "fable-advisor",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "hq.skill.watch-youtube.46",
+     "kind": "skill",
+     "name": "watch-youtube",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "studio",
+      "clips"
+     ]
+    },
+    {
+     "id": "hq.skill.grilling.47",
+     "kind": "skill",
+     "name": "grilling",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "hq.link.paragi-board.48",
+     "kind": "link",
+     "name": "Paragi Board",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/RW6cmjag5sfSPQKGTFNKf4"
+    }
+   ]
+  },
+  {
+   "id": "fiby",
+   "name": "FIBY HQ",
+   "district": "fiby",
+   "big": true,
+   "status": "idle",
+   "now": "Manager over the five trading desks and fibytrades.com.",
+   "best": null,
+   "next": "Send its weekly line to the Paragi Board.",
+   "wait": "Weekly report not on the Paragi Board yet.",
+   "links": [
+    {
+     "label": "FIBY status and plan",
+     "url": "https://claude.ai/artifact/YDqd2AErt2EddCLi64C5BF"
+    }
+   ],
+   "claude": null,
+   "source": "Paragi Board, 23 Nov",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "fiby.engine.tradingview-alerts-bot.0",
+     "kind": "engine",
+     "name": "TradingView alerts bot",
+     "status": "run",
+     "role": "GitHub Actions, tradingview-telegram-bot",
+     "detail": "Sends TradingView alerts to Telegram"
+    },
+    {
+     "id": "fiby.schedule.fiby-weekly-review.1",
+     "kind": "schedule",
+     "name": "FIBY weekly review",
+     "status": "sched",
+     "role": "Sunday evenings",
+     "detail": "Next: Sun 29 Nov"
+    },
+    {
+     "id": "fiby.skill.fiby-gold-mt5.2",
+     "kind": "skill",
+     "name": "fiby-gold-mt5",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "gold"
+     ]
+    },
+    {
+     "id": "fiby.skill.fiby-markets-sp.3",
+     "kind": "skill",
+     "name": "fiby-markets-sp",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "sp"
+     ]
+    },
+    {
+     "id": "fiby.skill.fiby-tr8de-spot.4",
+     "kind": "skill",
+     "name": "fiby-tr8de-spot",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "tr8de"
+     ]
+    },
+    {
+     "id": "fiby.skill.fiby-leverage-lab.5",
+     "kind": "skill",
+     "name": "fiby-leverage-lab",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "lev"
+     ]
+    },
+    {
+     "id": "fiby.skill.fiby-swing-trades.6",
+     "kind": "skill",
+     "name": "fiby-swing-trades",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "swing"
+     ]
+    },
+    {
+     "id": "fiby.skill.ea-backtest-report.7",
+     "kind": "skill",
+     "name": "ea-backtest-report",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "gold"
+     ]
+    },
+    {
+     "id": "fiby.skill.trading-day-recap.8",
+     "kind": "skill",
+     "name": "trading-day-recap",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "swing"
+     ]
+    },
+    {
+     "id": "fiby.skill.paragi-records.9",
+     "kind": "skill",
+     "name": "paragi-records",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "hq",
+      "bet",
+      "racing"
+     ]
+    },
+    {
+     "id": "fiby.link.fiby-status-and-plan.10",
+     "kind": "link",
+     "name": "FIBY status and plan",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/YDqd2AErt2EddCLi64C5BF"
+    }
+   ]
+  },
+  {
+   "id": "swing",
+   "name": "Swing Trades",
+   "district": "fiby",
+   "big": false,
+   "status": "build",
+   "now": "Intraday gold, forex and BTC. Runs the FIBY Gold bot research.",
+   "best": "New best v0.3.5GB: profit factor 1.64, worst fall −5.1%, 35.9% a year (MT5 tests 2024–26).",
+   "next": "MT5 check of v0.3.5GB, then an entry positive every year 2015–26.",
+   "wait": "Your risk % per trade (still TBC).",
+   "links": [
+    {
+     "label": "FIBY Gold status",
+     "url": "https://claude.ai/artifact/QeomSev9AHTfRhY4s6LuBU"
+    }
+   ],
+   "claude": null,
+   "source": "FIBY Gold status, 28 Nov 17:40",
+   "live_agents": 0,
+   "metrics": [
+    {
+     "label": "Gold bot v0.3.5GB",
+     "value": "PF 1.64",
+     "tone": "pos",
+     "note": "Worst fall −5.1%, 35.9% a year, 27.2 trades a month. MT5 tester, not live."
+    }
+   ],
+   "children": [
+    {
+     "id": "swing.engine.swing-signals-engine.0",
+     "kind": "engine",
+     "name": "Swing signals engine",
+     "status": "run",
+     "role": "Render cron, fiby-swing-signals",
+     "detail": "Feeds swing signals to the website"
+    },
+    {
+     "id": "swing.update.new-best-gold-bot-v0-3-5gb-profit-factor-1-64-wo.1",
+     "kind": "update",
+     "name": "New best gold bot v0.3.5GB: profit factor 1.64, worst fall −5.1%.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-28T17:40:00Z"
+    },
+    {
+     "id": "swing.skill.fiby-swing-trades.2",
+     "kind": "skill",
+     "name": "fiby-swing-trades",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiby"
+     ]
+    },
+    {
+     "id": "swing.skill.swing-setup-checker.3",
+     "kind": "skill",
+     "name": "swing-setup-checker",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "swing.skill.trading-day-recap.4",
+     "kind": "skill",
+     "name": "trading-day-recap",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiby"
+     ]
+    },
+    {
+     "id": "swing.skill.grill-me.5",
+     "kind": "skill",
+     "name": "grill-me",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "swing.skill.walk-forward-validation.6",
+     "kind": "skill",
+     "name": "walk-forward-validation",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "swing.link.fiby-gold-status.7",
+     "kind": "link",
+     "name": "FIBY Gold status",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/QeomSev9AHTfRhY4s6LuBU"
+    }
+   ]
+  },
+  {
+   "id": "lev",
+   "name": "Leverage Lab",
+   "district": "fiby",
+   "big": false,
+   "status": "run",
+   "now": "P9 and APEX leverage bots, Kraken Pro margin tests. APEX paper engine runs on a Render cron.",
+   "best": null,
+   "next": "Keep APEX paper results flowing to fibytrades.com.",
+   "wait": null,
+   "links": [
+    {
+     "label": "Leverage tracker",
+     "url": "https://claude.ai/artifact/TQbDnZp93DR1WmPY6N9Bxc"
+    }
+   ],
+   "claude": null,
+   "source": "HQ records, 25 Nov",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "lev.engine.apex-paper-engine.0",
+     "kind": "engine",
+     "name": "APEX paper engine",
+     "status": "run",
+     "role": "Render cron, fiby-apex-paper",
+     "detail": "Posts APEX leverage paper results to fibytrades.com"
+    },
+    {
+     "id": "lev.skill.fiby-leverage-lab.1",
+     "kind": "skill",
+     "name": "fiby-leverage-lab",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiby"
+     ]
+    },
+    {
+     "id": "lev.skill.risk-metrics-calculation.2",
+     "kind": "skill",
+     "name": "risk-metrics-calculation",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "lev.link.leverage-tracker.3",
+     "kind": "link",
+     "name": "Leverage tracker",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/TQbDnZp93DR1WmPY6N9Bxc"
+    }
+   ]
+  },
+  {
+   "id": "tr8de",
+   "name": "TR8DE & Spot",
+   "district": "fiby",
+   "big": false,
+   "status": "run",
+   "now": "TR8DE competition bots and crypto spot bots with a 3, 5 or 15% worst-fall menu. Spot paper engine runs on a Render cron.",
+   "best": null,
+   "next": "Keep paper results flowing to fibytrades.com.",
+   "wait": null,
+   "links": [
+    {
+     "label": "Spot bot line-up",
+     "url": "https://claude.ai/artifact/9L4jugwL9Ltr6hXjYNneuN"
+    }
+   ],
+   "claude": null,
+   "source": "HQ records, 25 Nov",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "tr8de.engine.spot-paper-engine.0",
+     "kind": "engine",
+     "name": "Spot paper engine",
+     "status": "run",
+     "role": "Render cron, fiby-spot-paper",
+     "detail": "Posts spot bot paper results to fibytrades.com"
+    },
+    {
+     "id": "tr8de.skill.fiby-tr8de-spot.1",
+     "kind": "skill",
+     "name": "fiby-tr8de-spot",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiby"
+     ]
+    },
+    {
+     "id": "tr8de.skill.backtesting-frameworks.2",
+     "kind": "skill",
+     "name": "backtesting-frameworks",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "tr8de.link.spot-bot-line-up.3",
+     "kind": "link",
+     "name": "Spot bot line-up",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/9L4jugwL9Ltr6hXjYNneuN"
+    }
+   ]
+  },
+  {
+   "id": "gold",
+   "name": "Gold & MT5",
+   "district": "fiby",
+   "big": false,
+   "status": "idle",
+   "now": "VT Markets gold EAs: Intraday v0.2 baseline, swing and 1-minute EA tests, demo forward tests.",
+   "best": null,
+   "next": null,
+   "wait": "No status sent to HQ yet.",
+   "links": [
+    {
+     "label": "Gold swing test record",
+     "url": "https://claude.ai/artifact/HBie33W27Z1h8v3Dg6FqAA"
+    }
+   ],
+   "claude": null,
+   "source": "Project description",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "gold.skill.fiby-gold-mt5.0",
+     "kind": "skill",
+     "name": "fiby-gold-mt5",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiby"
+     ]
+    },
+    {
+     "id": "gold.skill.ea-backtest-report.1",
+     "kind": "skill",
+     "name": "ea-backtest-report",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiby"
+     ]
+    },
+    {
+     "id": "gold.skill.mt5-robot-tester.2",
+     "kind": "skill",
+     "name": "mt5-robot-tester",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "gold.skill.mql5-indicator-patterns.3",
+     "kind": "skill",
+     "name": "mql5-indicator-patterns",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "gold.link.gold-swing-test-record.4",
+     "kind": "link",
+     "name": "Gold swing test record",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/HBie33W27Z1h8v3Dg6FqAA"
+    }
+   ]
+  },
+  {
+   "id": "sp",
+   "name": "Markets / S&P",
+   "district": "fiby",
+   "big": false,
+   "status": "build",
+   "now": "S&P hold-and-cut programme and other index tests against buy-and-hold.",
+   "best": null,
+   "next": "Markets paper track starts Tuesday 1 Dec.",
+   "wait": null,
+   "links": [
+    {
+     "label": "S&P test tracker",
+     "url": "https://claude.ai/artifact/9qNkdrLKjjVwxHr9uww2h5"
+    }
+   ],
+   "claude": null,
+   "source": "Project description",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "sp.skill.fiby-markets-sp.0",
+     "kind": "skill",
+     "name": "fiby-markets-sp",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiby"
+     ]
+    },
+    {
+     "id": "sp.skill.morning-note.1",
+     "kind": "skill",
+     "name": "morning-note",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "sp.skill.thesis-tracker.2",
+     "kind": "skill",
+     "name": "thesis-tracker",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "sp.skill.catalyst-calendar.3",
+     "kind": "skill",
+     "name": "catalyst-calendar",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "sp.link.s-p-test-tracker.4",
+     "kind": "link",
+     "name": "S&P test tracker",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/9qNkdrLKjjVwxHr9uww2h5"
+    }
+   ]
+  },
+  {
+   "id": "site",
+   "name": "fibytrades.com",
+   "district": "fiby",
+   "big": false,
+   "status": "run",
+   "now": "Live website on Render. Shows results from the spot, APEX and swing engines.",
+   "best": null,
+   "next": "Meme Coins page v1 on sample data, then the Memcoin bot takes over its data.",
+   "wait": null,
+   "links": [
+    {
+     "label": "fibytrades.com",
+     "url": "https://fibytrades.com"
+    }
+   ],
+   "claude": null,
+   "source": "HQ records, 26 Nov",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "site.skill.frontend-design.0",
+     "kind": "skill",
+     "name": "frontend-design",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "webly"
+     ]
+    },
+    {
+     "id": "site.skill.copywriting.1",
+     "kind": "skill",
+     "name": "copywriting",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "webly",
+      "fiverr"
+     ]
+    },
+    {
+     "id": "site.skill.seo-audit.2",
+     "kind": "skill",
+     "name": "seo-audit",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "webly"
+     ]
+    },
+    {
+     "id": "site.link.fibytrades-com.3",
+     "kind": "link",
+     "name": "fibytrades.com",
+     "status": "link",
+     "role": "Link",
+     "url": "https://fibytrades.com"
+    }
+   ]
+  },
+  {
+   "id": "meme",
+   "name": "Memcoin bot",
+   "district": "fiby",
+   "big": false,
+   "status": "needs",
+   "now": "Solana scanner with about 20 safety checks.",
+   "best": "First paper test: 1,200+ coins scanned, 77 blocked, 4 paper buys (one +22%).",
+   "next": "Faster exits when dev or whale wallets sell; send reports to the Meme Coins page.",
+   "wait": "Bot repo set-up is waiting on you in Paragi HQ. Paid data (X API, Helius) stays off.",
+   "links": [
+    {
+     "label": "Bot plan",
+     "url": "https://claude.ai/artifact/MQGj4Sz9K8H7g5vTf2K3uW"
+    }
+   ],
+   "claude": null,
+   "source": "HQ records, 26 Nov",
+   "live_agents": 0,
+   "metrics": [
+    {
+     "label": "Memcoin bot paper test",
+     "value": "−0.26 SOL",
+     "tone": "neg",
+     "note": "on 0.4 SOL: 4 paper buys, 1 at +22%, 3 dumped 92–100%."
+    }
+   ],
+   "children": [
+    {
+     "id": "meme.update.bot-repo-set-up-paused-waiting-on-you.0",
+     "kind": "update",
+     "name": "Bot repo set-up paused, waiting on you.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-26T14:04:00Z"
+    },
+    {
+     "id": "meme.skill.coin-safety-check.1",
+     "kind": "skill",
+     "name": "coin-safety-check",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "meme.skill.tdd.2",
+     "kind": "skill",
+     "name": "tdd",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "meme.skill.codebase-design.3",
+     "kind": "skill",
+     "name": "codebase-design",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "meme.link.bot-plan.4",
+     "kind": "link",
+     "name": "Bot plan",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/MQGj4Sz9K8H7g5vTf2K3uW"
+    }
+   ]
+  },
+  {
+   "id": "studio",
+   "name": "PARAGI Studio",
+   "district": "studio",
+   "big": true,
+   "status": "needs",
+   "now": "28 agents making reels: 7 need you, 2 working, 2 reels ready to review, 17 done.",
+   "best": "Daily Off The Wheel reel template, effects library, FIBY swing bot launch reel.",
+   "next": "Remake the 102M brick wall reel.",
+   "wait": "7 threads, including the Pay in 4 reel and the Birmingham 1924 3D reel.",
+   "links": [
+    {
+     "label": "Studio HQ map",
+     "url": "https://claude.ai/artifact/WEzfrx2sQ3GBtp2xJJMPsm"
+    }
+   ],
+   "claude": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX",
+   "source": "Paragi Studio HQ, 28 Nov 23:20",
+   "live_agents": 11,
+   "metrics": [
+    {
+     "label": "PARAGI Studio agents",
+     "value": "28",
+     "tone": "",
+     "note": "7 need you, 2 working, 2 ready to review, 17 done."
+    }
+   ],
+   "children": [
+    {
+     "id": "studio.thread.remake-the-102m-brick-wall-reel.0",
+     "kind": "thread",
+     "name": "Remake the 102M brick wall reel",
+     "status": "working",
+     "role": "Studio agent, Off The Wheel",
+     "group": "Off The Wheel",
+     "at": "2026-11-28T23:12:23Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXYXjqko5ed3T2vY9B7cq1ip"
+    },
+    {
+     "id": "studio.thread.find-what-top-stick-figure-reels-do.1",
+     "kind": "thread",
+     "name": "Find what top stick-figure reels do",
+     "status": "needs",
+     "role": "Studio agent, Off The Wheel",
+     "group": "Off The Wheel",
+     "at": "2026-11-28T22:40:13Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXQxbkSthqj8Qgxr6xbaVyo1"
+    },
+    {
+     "id": "studio.thread.make-pay-in-4-mindset-reel.2",
+     "kind": "thread",
+     "name": "Make \"Pay in 4\" mindset reel",
+     "status": "needs",
+     "role": "Studio agent, Off The Wheel",
+     "group": "Off The Wheel",
+     "at": "2026-11-28T21:16:37Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX5JD4gXZtZ7DPsAxYfhAb7Z"
+    },
+    {
+     "id": "studio.thread.plan-the-mindset-instagram-page.3",
+     "kind": "thread",
+     "name": "Plan the mindset Instagram page",
+     "status": "needs",
+     "role": "Studio agent, Off The Wheel",
+     "group": "Off The Wheel",
+     "at": "2026-11-26T22:08:25Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXW4DGEpry63qKQra8Q1xoRJ"
+    },
+    {
+     "id": "studio.thread.build-daily-off-the-wheel-reel-template.4",
+     "kind": "thread",
+     "name": "Build daily Off The Wheel reel template",
+     "status": "done",
+     "role": "Studio agent, Off The Wheel",
+     "group": "Off The Wheel",
+     "at": "2026-11-28T21:23:54Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX3PSvmaEmcUwFT1tT1QVaTn"
+    },
+    {
+     "id": "studio.thread.research-viral-9-5-escape-meme-reels.5",
+     "kind": "thread",
+     "name": "Research viral 9-5 escape meme reels",
+     "status": "done",
+     "role": "Studio agent, Off The Wheel",
+     "group": "Off The Wheel",
+     "at": "2026-11-28T17:07:26Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX3zrxavryVWTMg66hukQSpQ"
+    },
+    {
+     "id": "studio.thread.make-reel-like-instagram-reference.6",
+     "kind": "thread",
+     "name": "Make reel like Instagram reference",
+     "status": "done",
+     "role": "Studio agent, Off The Wheel",
+     "group": "Off The Wheel",
+     "at": "2026-11-27T12:23:32Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXNgs6639WixGB6992iqmdVG"
+    },
+    {
+     "id": "studio.thread.build-birmingham-1924-poker-reel-in-3d.7",
+     "kind": "thread",
+     "name": "Build Birmingham 1924 poker reel in 3D",
+     "status": "needs",
+     "role": "Studio agent, Silent Grind",
+     "group": "Silent Grind",
+     "at": "2026-11-27T23:25:33Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX7svkn31KWzan2o9YqJ62aV"
+    },
+    {
+     "id": "studio.thread.send-poker-v2-to-chat.8",
+     "kind": "thread",
+     "name": "Send poker v2 to chat",
+     "status": "done",
+     "role": "Studio agent, Silent Grind",
+     "group": "Silent Grind",
+     "at": "2026-11-27T22:07:23Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXA2ALEv9mMBf1wkS7mgLC55"
+    },
+    {
+     "id": "studio.thread.make-silent-grind-mindset-reels.9",
+     "kind": "thread",
+     "name": "Make Silent Grind mindset reels",
+     "status": "done",
+     "role": "Studio agent, Silent Grind",
+     "group": "Silent Grind",
+     "at": "2026-11-27T11:54:25Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXSq4bSEyjiWf1jyyGBs6LuS"
+    },
+    {
+     "id": "studio.thread.make-silent-grind-profile-pic.10",
+     "kind": "thread",
+     "name": "Make Silent Grind profile pic",
+     "status": "done",
+     "role": "Studio agent, Silent Grind",
+     "group": "Silent Grind",
+     "at": "2026-11-27T11:36:44Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXKP2yS36CXcG4YySmKTFugM"
+    },
+    {
+     "id": "studio.thread.make-birmingham-1924-poker-reel.11",
+     "kind": "thread",
+     "name": "Make Birmingham 1924 poker reel",
+     "status": "done",
+     "role": "Studio agent, Silent Grind",
+     "group": "Silent Grind",
+     "at": "2026-11-27T09:55:51Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXCC892qvZFxAY2JANkR87V8"
+    },
+    {
+     "id": "studio.thread.find-mindset-reel-ideas-on-instagram.12",
+     "kind": "thread",
+     "name": "Find mindset reel ideas on Instagram",
+     "status": "done",
+     "role": "Studio agent, Silent Grind",
+     "group": "Silent Grind",
+     "at": "2026-11-27T11:16:39Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXXJQu3FGavTn4tYhG2Xj4qx"
+    },
+    {
+     "id": "studio.thread.make-next-fiby-trading-reel.13",
+     "kind": "thread",
+     "name": "Make next FIBY trading reel",
+     "status": "review",
+     "role": "Studio agent, FIBY reels",
+     "group": "FIBY reels",
+     "at": "2026-11-27T12:16:30Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX2NhiJqnvNufu2m4Dgs9Dvx"
+    },
+    {
+     "id": "studio.thread.make-trader-morning-balcony-video.14",
+     "kind": "thread",
+     "name": "Make trader morning balcony video",
+     "status": "review",
+     "role": "Studio agent, FIBY reels",
+     "group": "FIBY reels",
+     "at": "2026-11-25T21:21:42Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXFTUuXyoN5152XnE65uXm14"
+    },
+    {
+     "id": "studio.thread.make-fiby-website-launch-reel.15",
+     "kind": "thread",
+     "name": "Make FIBY website launch reel",
+     "status": "needs",
+     "role": "Studio agent, FIBY reels",
+     "group": "FIBY reels",
+     "at": "2026-11-26T14:09:22Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX4WgVP6ovtq8nVQRxTji9CW"
+    },
+    {
+     "id": "studio.thread.make-fiby-swing-bot-launch-reel.16",
+     "kind": "thread",
+     "name": "Make FIBY swing bot launch reel",
+     "status": "done",
+     "role": "Studio agent, FIBY reels",
+     "group": "FIBY reels",
+     "at": "2026-11-27T10:12:25Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX4gz7ckV89Re67UDsvWWYzM"
+    },
+    {
+     "id": "studio.thread.auto-post-fiby-reels-to-instagram.17",
+     "kind": "thread",
+     "name": "Auto-post FIBY reels to Instagram",
+     "status": "done",
+     "role": "Studio agent, FIBY reels",
+     "group": "FIBY reels",
+     "at": "2026-11-26T16:53:21Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXRxEkWwqAwMiVRkT2W9uCkY"
+    },
+    {
+     "id": "studio.thread.build-a-dashboard-like-the-reel.18",
+     "kind": "thread",
+     "name": "Build a dashboard like the reel",
+     "status": "working",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-28T23:20:00Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXJ6LKroXcLXv7GNAXMD2Xic"
+    },
+    {
+     "id": "studio.thread.make-paragi-videos-look-top-quality.19",
+     "kind": "thread",
+     "name": "Make Paragi videos look top-quality",
+     "status": "needs",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-26T18:38:22Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX3FEAdd11crGCBXmYx6xXhD"
+    },
+    {
+     "id": "studio.thread.build-reusable-effects-library.20",
+     "kind": "thread",
+     "name": "Build reusable effects library",
+     "status": "done",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-27T11:56:01Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXMFy9qKQkxHRkb96b4pmbme"
+    },
+    {
+     "id": "studio.thread.research-more-creative-video-ideas.21",
+     "kind": "thread",
+     "name": "Research more creative video ideas",
+     "status": "done",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-28T11:28:22Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXB7jc4ta3XBoxniSdzYZbgx"
+    },
+    {
+     "id": "studio.thread.research-better-music-and-technical-animation.22",
+     "kind": "thread",
+     "name": "Research better music and technical animation",
+     "status": "done",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-26T17:39:15Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXCm4dw7GjahUSbc9bCi2eDN"
+    },
+    {
+     "id": "studio.thread.make-painted-style-reel-series.23",
+     "kind": "thread",
+     "name": "Make painted-style reel series",
+     "status": "done",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-27T12:50:10Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXLuSiSvUewRVbWgmBigYdHc"
+    },
+    {
+     "id": "studio.thread.find-a-graphics-card-for-faster-renders.24",
+     "kind": "thread",
+     "name": "Find a graphics card for faster renders",
+     "status": "done",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-27T10:46:06Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXLrvR3kvYGyWQ5DuhvPPqxh"
+    },
+    {
+     "id": "studio.thread.make-trading-theme-mod-for-claude.25",
+     "kind": "thread",
+     "name": "Make trading theme mod for Claude",
+     "status": "done",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-26T14:37:23Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorX9yaVgWGP69d4B41CN2VPAU"
+    },
+    {
+     "id": "studio.thread.install-trading-theme-on-pc.26",
+     "kind": "thread",
+     "name": "Install trading theme on PC",
+     "status": "done",
+     "role": "Studio agent, Studio lab",
+     "group": "Studio lab",
+     "at": "2026-11-26T15:31:19Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXXcBJwsAWrCjHrQ7k4YY5yU"
+    },
+    {
+     "id": "studio.thread.make-gig-packages-ad-video.27",
+     "kind": "thread",
+     "name": "Make gig packages ad video",
+     "status": "done",
+     "role": "Studio agent, Fiverr",
+     "group": "Fiverr",
+     "at": "2026-11-26T15:31:19Z",
+     "url": "https://claude.ai/code/project/chan_01LZibdzeXQ1HXVRCWG9NorX?thread=cmsg_01LZibdzeXQ1HXVRCWG9NorXK73EMorz4PBRmPqMCt48PW"
+    },
+    {
+     "id": "studio.update.brick-wall-reel-remake-and-hq-dashboard-build-in.28",
+     "kind": "update",
+     "name": "Brick wall reel remake and HQ dashboard build in progress.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-28T23:20:00Z"
+    },
+    {
+     "id": "studio.skill.paragi-motion-3d.29",
+     "kind": "skill",
+     "name": "paragi-motion-3d",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "studio.skill.remotion.30",
+     "kind": "skill",
+     "name": "Remotion",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "studio.skill.gsap.31",
+     "kind": "skill",
+     "name": "GSAP",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "studio.skill.animate.32",
+     "kind": "skill",
+     "name": "animate",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "studio.skill.paragi-brand-kit.33",
+     "kind": "skill",
+     "name": "paragi-brand-kit",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "hq"
+     ]
+    },
+    {
+     "id": "studio.skill.watch-youtube.34",
+     "kind": "skill",
+     "name": "watch-youtube",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "hq",
+      "clips"
+     ]
+    },
+    {
+     "id": "studio.link.studio-hq-map.35",
+     "kind": "link",
+     "name": "Studio HQ map",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/WEzfrx2sQ3GBtp2xJJMPsm"
+    }
+   ]
+  },
+  {
+   "id": "clips",
+   "name": "Paragi Clips",
+   "district": "studio",
+   "big": false,
+   "status": "needs",
+   "now": "TikTok clips from permission-only sources: Content Rewards, Vyro, creators who say yes.",
+   "best": "Estimate: about £0–150 in month 1, £200–1,500 by months 2–3.",
+   "next": "Cut the first clips with Studio once accounts exist.",
+   "wait": "Make 2 TikTok accounts, sign up to Content Rewards and Vyro, OK Buffer free, pick a niche.",
+   "links": [
+    {
+     "label": "Clips plan",
+     "url": "https://claude.ai/artifact/F2fmoFNsRq4ZPegVzhEYWu"
+    }
+   ],
+   "claude": null,
+   "source": "HQ records, 25 Nov",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "clips.update.clip-sources-researched-top-3-picked.0",
+     "kind": "update",
+     "name": "Clip sources researched; top 3 picked.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-25T20:42:00Z"
+    },
+    {
+     "id": "clips.skill.watch-youtube.1",
+     "kind": "skill",
+     "name": "watch-youtube",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "hq",
+      "studio"
+     ]
+    },
+    {
+     "id": "clips.link.clips-plan.2",
+     "kind": "link",
+     "name": "Clips plan",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/F2fmoFNsRq4ZPegVzhEYWu"
+    }
+   ]
+  },
+  {
+   "id": "webly",
+   "name": "Webly",
+   "district": "webly",
+   "big": true,
+   "status": "idle",
+   "now": "Websites for local businesses, live in about a week, from £349. Sales page drafted.",
+   "best": null,
+   "next": null,
+   "wait": "Weekly report not on the Paragi Board yet.",
+   "links": [
+    {
+     "label": "Webly sales page",
+     "url": "https://claude.ai/artifact/DrFyPeMHe8awtzqB4TRSJg"
+    }
+   ],
+   "claude": null,
+   "source": "Paragi Board, 23 Nov",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "webly.skill.webly-client-brief.0",
+     "kind": "skill",
+     "name": "webly-client-brief",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "webly.skill.proposal-builder.1",
+     "kind": "skill",
+     "name": "proposal-builder",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "fiverr"
+     ]
+    },
+    {
+     "id": "webly.skill.frontend-design.2",
+     "kind": "skill",
+     "name": "frontend-design",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "site"
+     ]
+    },
+    {
+     "id": "webly.skill.copywriting.3",
+     "kind": "skill",
+     "name": "copywriting",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "site",
+      "fiverr"
+     ]
+    },
+    {
+     "id": "webly.skill.seo-audit.4",
+     "kind": "skill",
+     "name": "seo-audit",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "site"
+     ]
+    },
+    {
+     "id": "webly.link.webly-sales-page.5",
+     "kind": "link",
+     "name": "Webly sales page",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/DrFyPeMHe8awtzqB4TRSJg"
+    }
+   ]
+  },
+  {
+   "id": "fiverr",
+   "name": "Fiverr",
+   "district": "fiverr",
+   "big": true,
+   "status": "idle",
+   "now": "Bot and indicator build gigs. Gig packages ad video made by Studio.",
+   "best": null,
+   "next": null,
+   "wait": "Weekly report not on the Paragi Board yet.",
+   "links": [
+    {
+     "label": "Fiverr gigs",
+     "url": "https://claude.ai/artifact/EPePskkxSttiRBGcQz2ExP"
+    }
+   ],
+   "claude": null,
+   "source": "Paragi Board, 23 Nov",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "fiverr.skill.fiverr-order-replies.0",
+     "kind": "skill",
+     "name": "fiverr-order-replies",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": []
+    },
+    {
+     "id": "fiverr.skill.proposal-builder.1",
+     "kind": "skill",
+     "name": "proposal-builder",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "webly"
+     ]
+    },
+    {
+     "id": "fiverr.skill.copywriting.2",
+     "kind": "skill",
+     "name": "copywriting",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "site",
+      "webly"
+     ]
+    },
+    {
+     "id": "fiverr.link.fiverr-gigs.3",
+     "kind": "link",
+     "name": "Fiverr gigs",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/EPePskkxSttiRBGcQz2ExP"
+    }
+   ]
+  },
+  {
+   "id": "bet",
+   "name": "Betting",
+   "district": "betting",
+   "big": true,
+   "status": "idle",
+   "now": "Matched betting and value projects. Betting review runs Mondays at 07:47.",
+   "best": null,
+   "next": null,
+   "wait": "Weekly report not on the Paragi Board yet.",
+   "links": [
+    {
+     "label": "Matched betting calculator",
+     "url": "https://claude.ai/artifact/7Hpy5AyS9YLAmiK3E1vfTe"
+    }
+   ],
+   "claude": null,
+   "source": "Paragi Board, 23 Nov",
+   "live_agents": 0,
+   "metrics": [],
+   "children": [
+    {
+     "id": "bet.schedule.betting-review.0",
+     "kind": "schedule",
+     "name": "Betting review",
+     "status": "sched",
+     "role": "Mondays 07:47",
+     "detail": "Next: Mon 30 Nov"
+    },
+    {
+     "id": "bet.skill.bet-log-review.1",
+     "kind": "skill",
+     "name": "bet-log-review",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "racing"
+     ]
+    },
+    {
+     "id": "bet.skill.paragi-records.2",
+     "kind": "skill",
+     "name": "paragi-records",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "hq",
+      "fiby",
+      "racing"
+     ]
+    },
+    {
+     "id": "bet.link.matched-betting-calculator.3",
+     "kind": "link",
+     "name": "Matched betting calculator",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/7Hpy5AyS9YLAmiK3E1vfTe"
+    }
+   ]
+  },
+  {
+   "id": "racing",
+   "name": "Racing Desk",
+   "district": "betting",
+   "big": false,
+   "status": "run",
+   "now": "Daily run at 10:37 settles results and logs picks with method R1 v4. Paper money only.",
+   "best": "27 Nov: 1 win from 2 staked, +£3 on £2. Free live prices now from Sporting Life.",
+   "next": "First R1 v4 bet 28 Nov (El Capitaine, Newbury 13:10); build toward the 300-bet go-live test.",
+   "wait": null,
+   "links": [
+    {
+     "label": "Racing Desk",
+     "url": "https://claude.ai/artifact/DbfxwYnv9maHo3MAcCY2ZA"
+    }
+   ],
+   "claude": null,
+   "source": "Racing Desk daily run, 28 Nov 10:59",
+   "live_agents": 0,
+   "metrics": [
+    {
+     "label": "Racing Desk, all paper bets",
+     "value": "−£13.95",
+     "tone": "neg",
+     "note": "on £79 staked after 6 days (−18%). Singles: 4 wins from 25, −£9.75. 27 Nov: +£3 on £2."
+    }
+   ],
+   "children": [
+    {
+     "id": "racing.schedule.racing-desk-daily-run.0",
+     "kind": "schedule",
+     "name": "Racing Desk daily run",
+     "status": "sched",
+     "role": "Daily 10:37",
+     "detail": "28 Nov: first R1 v4 paper bet staked"
+    },
+    {
+     "id": "racing.update.free-sporting-life-live-prices-added-first-r1-v4.1",
+     "kind": "update",
+     "name": "Free Sporting Life live prices added; first R1 v4 paper bet placed.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-28T10:59:00Z"
+    },
+    {
+     "id": "racing.update.26-nov-staked-bets-lost-0-of-3-running-total-16-.2",
+     "kind": "update",
+     "name": "26 Nov staked bets lost 0 of 3; running total −£16.95 on £77.",
+     "status": "log",
+     "role": "Update",
+     "at": "2026-11-27T10:52:00Z"
+    },
+    {
+     "id": "racing.skill.bet-log-review.3",
+     "kind": "skill",
+     "name": "bet-log-review",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "bet"
+     ]
+    },
+    {
+     "id": "racing.skill.paragi-records.4",
+     "kind": "skill",
+     "name": "paragi-records",
+     "status": "skill",
+     "role": "Claude skill",
+     "shared": [
+      "hq",
+      "fiby",
+      "bet"
+     ]
+    },
+    {
+     "id": "racing.link.racing-desk.5",
+     "kind": "link",
+     "name": "Racing Desk",
+     "status": "link",
+     "role": "Link",
+     "url": "https://claude.ai/artifact/DbfxwYnv9maHo3MAcCY2ZA"
+    }
+   ]
+  }
+ ],
+ "feeds": [
+  {
+   "from": "tr8de",
+   "to": "site",
+   "label": "Spot results"
+  },
+  {
+   "from": "swing",
+   "to": "site",
+   "label": "Swing signals"
+  },
+  {
+   "from": "lev",
+   "to": "site",
+   "label": "APEX results"
+  },
+  {
+   "from": "meme",
+   "to": "site",
+   "label": "Meme Coins feed"
+  },
+  {
+   "from": "studio",
+   "to": "site",
+   "label": "FIBY reels"
+  },
+  {
+   "from": "studio",
+   "to": "clips",
+   "label": "Clip cutting"
+  },
+  {
+   "from": "studio",
+   "to": "fiverr",
+   "label": "Gig videos"
+  }
+ ],
+ "calendar": [
+  {
+   "day": "Sun 29 Nov",
+   "time": "10:37",
+   "what": "Racing Desk daily run",
+   "note": "Settles 28 Nov, including the first R1 v4 bet, and logs new picks."
+  },
+  {
+   "day": "Mon 30 Nov",
+   "time": "07:47",
+   "what": "Betting review",
+   "note": "Weekly look at Racing Desk and betting results."
+  },
+  {
+   "day": "Mon 30 Nov",
+   "time": "09:17",
+   "what": "Board and usage review",
+   "note": "All businesses, money, decisions, and the ideas list."
+  },
+  {
+   "day": "Tue 1 Dec",
+   "time": "",
+   "what": "Markets paper track starts",
+   "note": "Markets / S&P begins its paper record."
+  },
+  {
+   "day": "Daily",
+   "time": "10:37",
+   "what": "Racing Desk run",
+   "note": "Every day from Paragi HQ."
+  }
+ ]
+}
