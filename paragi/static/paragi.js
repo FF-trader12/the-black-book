@@ -46,7 +46,7 @@
   function statusChip(b) {
     const s = STATUS[b.status] || STATUS.missing;
     const extra = b.status === "stale" && b.age_hours != null ? ` · ${ago(b.as_of)}` : "";
-    return `<span class="status ${b.status}" title="${esc(b.reason || s.label)}">${s.icon ? `<span aria-hidden="true">${s.icon}</span>` : '<span class="dot"></span>'}${s.label}${esc(extra)}</span>`;
+    return `<span class="status ${b.status}" title="${esc(b.reason || s.label)}"><span class="dot"></span>${s.label}${esc(extra)}</span>`;
   }
 
   // ---------- count-up ----------
@@ -64,87 +64,102 @@
     })(start);
   }
 
-  // ---------- hero ----------
+  // ---------- header + KPIs ----------
+  function weekLabel() {
+    const end = new Date(data.generated_at), start = new Date(end.getTime() - 6 * 864e5);
+    const f = (d, o) => d.toLocaleDateString("en-GB", { timeZone: "Europe/London", ...o });
+    return `Week to date · ${f(start, { day: "numeric", month: "short" })} – ${f(end, { day: "numeric", month: "short", year: "numeric" })}`;
+  }
+  function totalTrend() {
+    const days = {};
+    data.businesses.filter((b) => data.totals.counted.includes(b.id)).forEach((b) => b.daily.forEach((r) => {
+      if (r.money_in == null || r.money_out == null) return;
+      days[r.date] = (days[r.date] || 0) + r.money_in - r.money_out;
+    }));
+    const rows = Object.keys(days).sort().map((d) => ({ date: d, v: days[d] }));
+    return rows.length >= 2 ? miniLine(rows, "Paragi") : '<span class="flat">No daily figures yet</span>';
+  }
   function renderHero() {
     const t = data.totals;
+    $("#period").textContent = weekLabel();
     countTo($("#t-in"), t.this_week.money_in);
     countTo($("#t-out"), t.this_week.money_out);
     countTo($("#t-net"), t.this_week.net);
     $("#t-in-d").innerHTML = delta(t.this_week.money_in, t.last_week.money_in, "money_in").html;
     $("#t-out-d").innerHTML = delta(t.this_week.money_out, t.last_week.money_out, "money_out").html;
     $("#t-net-d").innerHTML = delta(t.this_week.net, t.last_week.net, "net").html;
-    const h = data.health;
-    $("#health").innerHTML = Object.keys(STATUS).filter((k) => h[k]).map((k) => `<span class="status ${k}">${STATUS[k].icon ? `<span aria-hidden="true">${STATUS[k].icon}</span>` : '<span class="dot"></span>'}${h[k]} ${STATUS[k].label.toLowerCase()}</span>`).join("");
+    $("#t-trend").innerHTML = totalTrend();
     const n = t.counted.length, all = data.businesses.length;
-    $("#t-partial").innerHTML = n === all ? '<span class="flat">Totals include every business</span>'
-      : `<span class="flat">Totals cover ${n} of ${all} businesses${n ? ` (${data.businesses.filter((b) => t.counted.includes(b.id)).map((b) => esc(b.name)).join(", ")})` : ""}</span>`;
-    document.querySelectorAll(".tile[data-metric]").forEach((el) => el.classList.toggle("active", el.dataset.metric === sortMetric));
-    $("#health-tile").classList.toggle("active", healthFilter);
+    $("#t-partial").textContent = n === all ? "All businesses included" : `Covers ${n} of ${all} businesses`;
+    const h = data.health;
+    $("#health").innerHTML = Object.keys(STATUS).filter((k) => h[k]).map((k) =>
+      `<span class="pill status ${k}"><span class="dot"></span>${h[k]} ${STATUS[k].label.toLowerCase()}</span>`).join("");
+    document.querySelectorAll(".kpi[data-metric]").forEach((el) => el.classList.toggle("on", el.dataset.metric === sortMetric));
+    document.querySelectorAll("[data-sort]").forEach((el) => el.classList.toggle("on", (el.dataset.sort || null) === sortMetric));
     $("#demo-banner").hidden = !data.demo;
   }
 
-  // ---------- sparkline (daily net) ----------
-  function spark(b) {
-    const rows = b.daily.filter((r) => r.money_in != null && r.money_out != null);
-    if (rows.length < 2) return `<div class="spark-empty">${b.status === "missing" ? "Connect a data source to see the trend" : "No daily figures yet"}</div>`;
-    const W = 300, H = 56, P = 4;
-    const nets = rows.map((r) => r.money_in - r.money_out);
-    const lo = Math.min(0, ...nets), hi = Math.max(0, ...nets), span = hi - lo || 1;
+  // ---------- small line chart ----------
+  function miniLine(rows, name) {
+    const W = 300, H = 40, P = 3;
+    const vals = rows.map((r) => r.v);
+    const lo = Math.min(0, ...vals), hi = Math.max(0, ...vals), span = hi - lo || 1;
     const X = (i) => P + i * (W - 2 * P) / (rows.length - 1), Y = (v) => H - P - (v - lo) / span * (H - 2 * P);
-    const d = nets.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("");
-    const area = `${d}L${X(rows.length - 1).toFixed(1)},${Y(lo).toFixed(1)}L${X(0)},${Y(lo).toFixed(1)}Z`;
-    const pts = nets.map((v, i) => `<rect class="hit" x="${(X(i) - (W / rows.length) / 2).toFixed(1)}" y="0" width="${(W / rows.length).toFixed(1)}" height="${H}" fill="transparent" data-tip="${esc(rows[i].date)} · net ${esc(signed(v, b.currency))}"></rect>`).join("");
-    return `<svg class="spark" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(b.name)} daily net, last ${rows.length} days">
-      <defs><linearGradient id="g-${b.id}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs>
-      <line x1="0" x2="${W}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="rgba(255,255,255,.18)" stroke-dasharray="2 4" vector-effect="non-scaling-stroke"/>
-      <path d="${area}" fill="url(#g-${b.id})"/>
-      <path d="${d}" fill="none" stroke="#fff" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" class="spark-line"/>
-      ${pts}</svg>`;
+    const d = vals.map((v, i) => `${i ? "L" : "M"}${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join("");
+    const hits = rows.map((r, i) => `<rect x="${(X(i) - W / rows.length / 2).toFixed(1)}" y="0" width="${(W / rows.length).toFixed(1)}" height="${H}" fill="transparent" data-tip="${esc(r.date)} · net ${esc(signed(r.v))}"></rect>`).join("");
+    return `<svg class="mini" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(name)} daily net, last ${rows.length} days">
+      <line x1="0" x2="${W}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="#2f2f37" stroke-dasharray="2 3" vector-effect="non-scaling-stroke"/>
+      <path d="${d}" fill="none" stroke="#e9e9ee" stroke-width="1.5" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round" class="spark-line"/>
+      <circle cx="${X(rows.length - 1).toFixed(1)}" cy="${Y(vals[vals.length - 1]).toFixed(1)}" r="2.5" fill="#fff"/>${hits}</svg>`;
+  }
+  function spark(b) {
+    const rows = b.daily.filter((r) => r.money_in != null && r.money_out != null).map((r) => ({ date: r.date, v: r.money_in - r.money_out }));
+    return rows.length >= 2 ? miniLine(rows, b.name) : '<span class="flat">—</span>';
   }
 
-  // ---------- cards ----------
+  // ---------- business table ----------
   function connected(b) { return b.status !== "missing" && b.status !== "error"; }
-  function numCell(label, v, cur, isNet) {
-    const cls = v == null ? "num none" : "num" + (isNet ? (v > 0 ? " up" : v < 0 ? " down" : "") : "");
-    return `<div><div class="num-label">${label}</div><div class="${cls}">${isNet ? signed(v, cur) : money(v, cur)}</div></div>`;
-  }
+  function m(v, cur, net) { return v == null ? '<span class="none">—</span>' : `<span class="${net ? (v > 0 ? "up" : v < 0 ? "down" : "") : ""}">${net ? signed(v, cur) : money(v, cur)}</span>`; }
   function renderCards() {
     let list = data.businesses.slice();
     if (sortMetric) list.sort((a, b) => (b.this_week[sortMetric] ?? -Infinity) - (a.this_week[sortMetric] ?? -Infinity));
-    $("#biz-grid").innerHTML = list.map((b, i) => {
-      const tw = b.this_week, lw = b.last_week;
+    $("#biz-rows").innerHTML = list.map((b) => {
+      const tw = b.this_week, lw = b.last_week, cur = b.currency;
       const dim = healthFilter && (b.status === "live" || b.status === "demo");
-      const dl = delta(tw.net, lw.net, "net", b.currency).html;
       const hasNums = tw.money_in != null || tw.money_out != null;
-      return `<button class="card glass${dim ? " dim" : ""}" type="button" data-biz="${b.id}" aria-label="Open ${esc(b.name)} details">
-        <div class="card-head"><span class="glyph" aria-hidden="true">${esc(b.glyph)}</span><div><div class="card-name">${esc(b.name)}</div><div class="card-tag">${esc(b.tagline)}</div></div>${statusChip(b)}</div>
-        ${hasNums ? `<div class="card-nums">${numCell("In", tw.money_in, b.currency)}${numCell("Out", tw.money_out, b.currency)}${numCell("Net", tw.net, b.currency, true)}</div><div class="tile-delta">${dl}</div>`
-          : `<div class="card-reason">${esc(b.reason || "No numbers yet")}</div>`}
-        ${spark(b)}
-        <div class="card-foot">
-          ${connected(b) ? `<span class="pill">${b.wins.length} win${b.wins.length === 1 ? "" : "s"}</span>
-          <span class="pill">${b.losses.length} loss${b.losses.length === 1 ? "" : "es"}</span>` : '<span class="flat">Open for setup details</span>'}
-          ${b.needs_owner.length ? `<span class="pill">● ${b.needs_owner.length} need${b.needs_owner.length === 1 ? "s" : ""} you</span>` : ""}
-          ${connected(b) ? `<span class="flat push">as of ${esc(ago(b.as_of))}</span>` : ""}
-        </div>
-      </button>`;
+      const s = STATUS[b.status] || STATUS.missing;
+      const age = b.status === "stale" ? ` · ${ago(b.as_of)}` : "";
+      return `<tr data-biz="${b.id}" tabindex="0" class="${dim ? "dim" : ""}" aria-label="Open ${esc(b.name)} details">
+        <td class="c-name"><div class="biz-name">${esc(b.name)}${b.needs_owner.length ? '<span class="needs-dot" title="Needs you"></span>' : ""}</div><div class="biz-tag">${esc(b.tagline)}</div></td>
+        <td class="c-status"><span class="status ${b.status}" title="${esc(b.reason || s.label)}"><span class="dot"></span>${s.label}${esc(age)}</span></td>
+        ${hasNums ? `<td class="r money c-in">${m(tw.money_in, cur)}</td><td class="r money c-out">${m(tw.money_out, cur)}</td><td class="r money c-net">${m(tw.net, cur, true)}</td>
+          <td class="c-nums"><span><span class="lbl">In</span>${m(tw.money_in, cur)}</span><span><span class="lbl">Out</span>${m(tw.money_out, cur)}</span><span><span class="lbl">Net</span>${m(tw.net, cur, true)}</span></td>
+          <td class="r c-delta">${delta(tw.net, lw.net, "net", cur).html.replace(' <span class="flat">vs last week</span>', "")}</td>`
+          : `<td class="reason c-delta" colspan="4">${esc(b.reason || "No numbers yet")}</td>`}
+        <td class="c-trend">${spark(b)}</td>
+        <td class="r c-wl">${connected(b) ? `${b.wins.length} / ${b.losses.length}` : '<span class="none">—</span>'}</td>
+        <td class="r c-go"><span class="chev" aria-hidden="true">›</span></td>
+      </tr>`;
     }).join("");
   }
 
   // ---------- feeds and links ----------
+  let wlTab = "wins";
   function feed(el, key, emptyText) {
     const items = [];
     data.businesses.forEach((b) => b[key].forEach((t) => items.push({ b, t })));
-    el.innerHTML = items.length ? items.map(({ b, t }) => `<li><button type="button" data-biz="${b.id}"><span class="who">${esc(b.name)}</span><span>${esc(t)}</span></button></li>`).join("")
+    el.innerHTML = items.length ? items.map(({ b, t }) => `<li><button type="button" data-biz="${b.id}"><span class="who">${esc(b.name)}</span><span class="what">${esc(t)}</span><span class="go" aria-hidden="true">›</span></button></li>`).join("")
       : `<li class="empty">${emptyText}</li>`;
+    return items.length;
   }
   function renderFeeds() {
     const anyConnected = data.businesses.some(connected);
-    feed($("#needs"), "needs_owner", anyConnected ? "Nothing needs you right now." : "Nothing to show until a business is connected.");
-    feed($("#wins"), "wins", anyConnected ? "No wins reported this week yet." : "Waiting for data.");
-    feed($("#losses"), "losses", anyConnected ? "No losses reported this week." : "Waiting for data.");
+    const n = feed($("#needs"), "needs_owner", anyConnected ? "Nothing needs you right now." : "Nothing to show until a business is connected.");
+    $("#needs-count").textContent = n ? `${n} open` : "";
+    feed($("#wl"), wlTab, !anyConnected ? "Waiting for data." : wlTab === "wins" ? "No wins reported this week yet." : "No losses reported this week.");
+    document.querySelectorAll("[data-wl]").forEach((el) => { const on = el.dataset.wl === wlTab; el.classList.toggle("on", on); el.setAttribute("aria-selected", on); });
     $("#links").innerHTML = data.businesses.map((b) => `<div class="link-group"><h3>${esc(b.name)}</h3><div class="link-row">${
-      b.links.length ? b.links.map((l) => `<a class="qlink" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} <span aria-hidden="true">↗</span></a>`).join("")
+      b.links.length ? b.links.map((l) => `<a class="qlink" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} <span class="arr" aria-hidden="true">↗</span></a>`).join("")
         : '<span class="qlink none">No links set yet</span>'}</div></div>`).join("");
   }
 
@@ -181,8 +196,8 @@
     const row = (label, k, net) => `<tr><td>${label}</td><td>${net ? signed(tw[k], cur) : money(tw[k], cur)}</td><td>${net ? signed(lw[k], cur) : money(lw[k], cur)}</td><td>${delta(tw[k], lw[k], k, cur).html.replace(/<span class="flat">vs last week<\/span>/, "")}</td></tr>`;
     const cnt = (k) => (tw[k] == null ? "—" : tw[k]) + " / " + (lw[k] == null ? "—" : lw[k]);
     $("#drawer-body").innerHTML = `
-      <div class="d-head"><span class="glyph" aria-hidden="true">${esc(b.glyph)}</span><div><h2 class="d-title" id="d-title">${esc(b.name)}</h2><div class="card-tag">${esc(b.tagline)}</div></div></div>
-      <div class="d-meta">${statusChip(b)} &nbsp; ${b.as_of ? `Numbers from ${esc(new Date(b.as_of).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" }))} UK time` : ""}</div>
+      <h2 class="d-title" id="d-title">${esc(b.name)}</h2><div class="d-tag">${esc(b.tagline)}</div>
+      <div class="d-meta">${statusChip(b)} ${b.as_of ? `Numbers from ${esc(new Date(b.as_of).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" }))} UK time` : ""}</div>
       ${b.reason ? `<p class="d-note">${esc(b.reason)}${b.status === "missing" ? `. Set ${esc(b.id.toUpperCase())}_FEED_URL in Render to connect it.` : ""}</p>` : ""}
       <h3>This week vs last</h3>
       <table class="compare"><thead><tr><th></th><th>This week</th><th>Last week</th><th>Change</th></tr></thead><tbody>
@@ -225,13 +240,21 @@
     if (tbl) { const t = $("[data-daily]"); t.hidden = !t.hidden; tbl.textContent = t.hidden ? "Show as table" : "Hide table"; return; }
     const biz = e.target.closest("[data-biz]");
     if (biz) { openDrawer(biz.dataset.biz); return; }
-    const metric = e.target.closest(".tile[data-metric]");
+    const metric = e.target.closest(".kpi[data-metric]");
     if (metric) { sortMetric = sortMetric === metric.dataset.metric ? null : metric.dataset.metric; renderHero(); renderCards(); return; }
-    if (e.target.closest("#health-tile")) { healthFilter = !healthFilter; renderHero(); renderCards(); return; }
+    const sort = e.target.closest("[data-sort]");
+    if (sort) { sortMetric = sort.dataset.sort || null; renderHero(); renderCards(); return; }
+    const wl = e.target.closest("[data-wl]");
+    if (wl) { wlTab = wl.dataset.wl; renderFeeds(); return; }
+    if (e.target.closest("#health")) { healthFilter = !healthFilter; renderCards(); return; }
   });
   $("#drawer-close").addEventListener("click", closeDrawer);
   $("#scrim").addEventListener("click", closeDrawer);
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeDrawer(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") closeDrawer();
+    const row = e.target.closest && e.target.closest("tr[data-biz]");
+    if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openDrawer(row.dataset.biz); }
+  });
 
   async function refresh(fresh) {
     const btn = $("#refresh");

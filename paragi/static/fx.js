@@ -13,8 +13,8 @@
     let p = 0.5;
     const n = Math.ceil(w / STEP) + 4;
     for (let i = 0; i < n; i++) candles.push(next(p)), p = candles[candles.length - 1].c;
-    dust = Array.from({ length: Math.round(w * h / 38000) }, () => ({
-      x: Math.random() * w, y: Math.random() * h, r: Math.random() * 1.3 + .3, s: Math.random() * .25 + .05, a: Math.random() * .5 + .1,
+    dust = Array.from({ length: Math.round(w * h / 140000) }, () => ({
+      x: Math.random() * w, y: Math.random() * h, r: Math.random() * .9 + .2, s: Math.random() * .2 + .04, a: Math.random() * .25 + .05,
     }));
   }
   function next(prev) {
@@ -41,7 +41,7 @@
     ctx.lineWidth = 1;
     candles.forEach((k, i) => {
       const x = i * STEP - offset;
-      const fade = Math.min(1, x / (w * 0.35)) * 0.22 + 0.03;
+      const fade = Math.min(1, x / (w * 0.5)) * 0.08 + 0.01;
       ctx.globalAlpha = Math.max(0, fade);
       ctx.strokeStyle = "#fff"; ctx.fillStyle = k.c >= k.o ? "rgba(255,255,255,0.9)" : "rgba(160,162,170,0.6)";
       ctx.beginPath(); ctx.moveTo(x + 4, y(k.hi)); ctx.lineTo(x + 4, y(k.lo)); ctx.stroke();
@@ -49,7 +49,7 @@
       ctx.fillRect(x, top, 8, bh);
     });
     // trend line glow
-    ctx.globalAlpha = 0.18; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.shadowColor = "#fff"; ctx.shadowBlur = 12;
+    ctx.globalAlpha = 0.07; ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.2; ctx.shadowColor = "#fff"; ctx.shadowBlur = 12;
     ctx.beginPath();
     candles.forEach((k, i) => { const x = i * STEP - offset + 4, yy = y((k.o + k.c) / 2) - 18; i ? ctx.lineTo(x, yy) : ctx.moveTo(x, yy); });
     ctx.stroke(); ctx.shadowBlur = 0; ctx.globalAlpha = 1;
