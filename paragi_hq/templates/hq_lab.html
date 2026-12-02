@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<title>Paragi HQ</title>
+<link rel="stylesheet" href="{{ url_for('hq.static', filename='lab/lab.css') }}">
+</head>
+<body class="lab" data-api="{{ url_for('hq.api_map') }}" data-gh="{{ url_for('hq.api_github') }}" data-classic="{{ url_for('hq.page') }}?classic=1" data-mark="{{ url_for('static', filename='img/paragi-mark.png') }}" data-demo="{{ '1' if demo else '' }}">
+<div id="pg-intro" aria-hidden="true"><div class="pg-in"><img src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt=""><div class="pg-wm">PARAGI</div><div class="pg-sub">HQ</div></div></div>
+<div id="ho-lab" class="ga-full" role="application" aria-label="Paragi HQ command map">
+  <div class="ho-top"><h2><img src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt="">PARAGI HQ <small>COMMAND MAP</small></h2>
+    <span class="ho-st" id="ho-st"><i></i><span id="ho-state">LOADING</span></span><span class="ho-sp"></span>
+    <span class="ho-clk" id="ho-clk">--:--:--</span>
+    <button type="button" class="ho-btn gd" data-ho="tune" aria-label="Change the colours">⚙ Tune</button>
+    <button type="button" class="ho-btn" data-ho="fs" aria-label="Full screen">⛶ Full screen</button>
+    <button type="button" class="ho-btn" data-ho="pause" aria-label="Pause motion">❚❚ Pause</button>
+    <a class="ho-btn" href="/" aria-label="Go to the dashboard">▤ Dashboard</a></div>
+  <div class="ho-col l" id="ho-col-l" data-empty="SCROLL OR PINCH TO ZOOM · DRAG TO TURN · TAP A DISTRICT TO FLY THERE"></div>
+  <div class="ho-stage" id="ho-stage"></div>
+  <div class="ho-col r" id="ho-col-r" data-empty="SEARCH ANY PROJECT OR THREAD BELOW"></div>
+  <div class="ho-bot"><form class="ho-ask" id="ho-ask" autocomplete="off"><input id="ho-q" maxlength="200" placeholder="Search every project, thread and link: Studio, memecoin, board review…" aria-label="Search the map">
+    <button class="ho-btn gd" type="submit">Find</button></form>
+    <div class="ho-hint">Scroll: zoom · Drag: turn · Tap: fly + open · Double-click / Home: ball view · Tap a project: detail</div>
+    <div class="ho-tx" id="ho-tx" aria-live="polite"></div></div>
+  <svg id="ho-leads" aria-hidden="true"></svg>
+</div>
+<noscript><p>Paragi HQ needs JavaScript.</p></noscript>
+<script src="{{ url_for('hq.static', filename='lab/galaxy.js') }}"></script>
+<script src="{{ url_for('hq.static', filename='lab/hqlab.js') }}"></script>
+</body>
+</html>

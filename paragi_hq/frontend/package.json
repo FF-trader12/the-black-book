@@ -1,0 +1,6 @@
+{
+  "name": "paragi-hq-frontend",
+  "private": true,
+  "scripts": { "build": "sh build.sh" },
+  "devDependencies": { "esbuild": "^0.24.0", "three": "0.170.0" }
+}
