@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Sign in · Paragi Ltd{% endblock %}
+{% block body_class %}login-page{% endblock %}
+{% block body %}
+<div class="login-bg" aria-hidden="true"></div>
+<main class="login-wrap">
+  <form class="login-card glass" method="post" action="{{ url_for('login') }}" autocomplete="on">
+    <img class="login-logo" src="{{ url_for('static', filename='img/paragi-lockup.png') }}" alt="Paragi Ltd">
+    <p class="login-sub">Command deck · admin only</p>
+    {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
+    {% if configured %}
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <label for="username">Username</label>
+    <input id="username" name="username" autocomplete="username" required autofocus>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button class="btn-chrome" type="submit">Enter</button>
+    {% endif %}
+  </form>
+</main>
+<script src="{{ url_for('static', filename='fx.js') }}?v=1" defer></script>
+{% endblock %}

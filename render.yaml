@@ -1,0 +1,21 @@
+# Render blueprint for the Paragi dashboard.
+# Secrets are NOT stored here: add them in Render > Environment.
+services:
+  - type: web
+    name: the-black-book
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --workers 2 --threads 4 --timeout 60 --bind 0.0.0.0:$PORT
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_USERNAME
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: PARAGI_DEMO
+        value: "0"
