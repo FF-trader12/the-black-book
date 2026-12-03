@@ -415,3 +415,23 @@ body.wake #pg-standby{opacity:0;transform:scale(1.15);pointer-events:none}
 body.gate .pg-bg .ga-host{position:absolute!important;inset:0!important;height:100%!important;width:100%!important}
 @media (max-width:640px){#pg-standby .sb-lock{font-size:9px;letter-spacing:.14em;margin:14px 16px 0;text-align:center}}
 body.gate .ho-stage.pg-bg{height:auto!important;margin:0!important;position:fixed!important;inset:0!important}
+
+/* Palace hand-off: the map falls away into a gold dissolve */
+.to-palace{position:fixed;inset:0;z-index:2147483001;pointer-events:none;display:flex;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 50%,rgba(255,214,150,.0),rgba(8,6,4,0) 40%);opacity:0;transition:opacity 1.3s ease,background 1.3s ease}
+.to-palace.on{opacity:1;background:radial-gradient(circle at 50% 50%,rgba(255,214,150,.35),rgba(8,6,4,.96) 55%,#050403 80%)}
+.to-palace div{text-align:center;transform:scale(.92);transition:transform 1.4s ease}.to-palace.on div{transform:none}
+.to-palace b{display:block;font:500 40px/1 Cinzel,serif;letter-spacing:.42em;padding-left:.42em;color:#f3dfb0;text-shadow:0 0 30px rgba(214,177,106,.5)}
+.to-palace small{display:block;margin-top:12px;font:500 12px Mono,monospace;letter-spacing:.5em;color:rgba(233,225,210,.7)}
+
+.from-space{position:fixed;inset:0;z-index:200;background:#03040a;opacity:1;transition:opacity 1.8s ease;pointer-events:none}.from-space.off{opacity:0}
+
+/* light-speed streaks for the jump between the space map and the palace */
+.warp{position:fixed;inset:0;z-index:2147483000;pointer-events:none;overflow:hidden;opacity:0;transition:opacity .6s ease}
+.warp.on{opacity:1}.warp.out{opacity:0;transition:opacity 1.1s ease}
+.warp::after{content:"";position:absolute;inset:0;background:radial-gradient(circle at 50% 50%,transparent 20%,rgba(0,0,0,.55) 75%)}
+.warp i{position:absolute;left:50%;top:50%;width:var(--w);height:2px;transform-origin:0 50%;border-radius:2px;background:linear-gradient(90deg,transparent,rgba(190,215,255,.9));opacity:0;animation:warpS var(--t) cubic-bezier(.5,0,1,.6) var(--d) infinite}
+.warp.gold i{background:linear-gradient(90deg,transparent,rgba(255,226,170,.95))}
+@keyframes warpS{0%{transform:rotate(var(--a)) translateX(3vmax) scaleX(.05);opacity:0}25%{opacity:1}100%{transform:rotate(var(--a)) translateX(78vmax) scaleX(1.2);opacity:0}}
+@media (prefers-reduced-motion:reduce){.warp{display:none}}
+body.diving #ho-stage{transition:filter 2.4s ease-in,transform 2.6s cubic-bezier(.6,0,1,1);filter:brightness(1.5) saturate(1.3) blur(1.5px);transform:scale(1.25)}
+.to-palace{transition:opacity 1.1s ease-in,background 1.2s ease}

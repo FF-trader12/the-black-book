@@ -112,6 +112,8 @@ def page():
         has_login = "login" in current_app.view_functions
         return render_template("hq_gate.html", has_login=has_login, standby=bool(request.args.get("standby")),
                                error=LOGIN_ERRORS.get(request.args.get("err", ""))), 200
+    if request.args.get("view") == "palace":
+        return render_template("hq_palace.html", demo=demo_on())
     if request.args.get("classic"):
         return render_template("hq.html", locked=False, demo=demo_on())
     return render_template("hq_lab.html", demo=demo_on())
