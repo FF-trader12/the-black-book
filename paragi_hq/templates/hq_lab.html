@@ -7,12 +7,13 @@
 <title>Paragi HQ</title>
 <link rel="stylesheet" href="{{ url_for('hq.static', filename='lab/lab.css') }}">
 </head>
-<body class="lab" data-api="{{ url_for('hq.api_map') }}" data-gh="{{ url_for('hq.api_github') }}" data-classic="{{ url_for('hq.page') }}?classic=1" data-mark="{{ url_for('static', filename='img/paragi-mark.png') }}" data-demo="{{ '1' if demo else '' }}">
+<body class="lab" data-api="{{ url_for('hq.api_map') }}" data-gh="{{ url_for('hq.api_github') }}" data-classic="{{ url_for('hq.page') }}?classic=1" data-mark="{{ url_for('static', filename='img/paragi-mark.png') }}" data-demo="{{ '1' if demo else '' }}" data-city="1">
 {% include "_pg_intro.html" %}
 <div id="ho-lab" class="ga-full" role="application" aria-label="Paragi HQ command map">
   <div class="ho-top"><h2><img src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt="">PARAGI HQ <small>COMMAND MAP</small></h2>
     <span class="ho-st" id="ho-st"><i></i><span id="ho-state">LOADING</span></span><span class="ho-sp"></span>
     <span class="ho-clk" id="ho-clk">--:--:--</span>
+    <button type="button" class="ho-btn" data-ho="city" aria-pressed="false" aria-label="Switch city mode">◇ City: off</button>
     <a class="ho-btn gd" href="{{ url_for('hq.page') }}?view=palace" aria-label="Walk through the Paragi Palace">♛ Palace</a>
     <button type="button" class="ho-btn gd" data-ho="tune" aria-label="Change the colours">⚙ Tune</button>
     <button type="button" class="ho-btn" data-ho="fs" aria-label="Full screen">⛶ Full screen</button>
