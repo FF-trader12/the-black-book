@@ -4,3 +4,4 @@
 set -e
 cd "$(dirname "$0")"
 npx esbuild main.js --bundle --format=esm --minify --target=es2020 --legal-comments=eof --outfile=../static/hq.js
+npx esbuild palace.js --bundle --format=esm --minify --target=es2020 --legal-comments=eof --outfile=../static/palace/palace.js

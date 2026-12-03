@@ -167,7 +167,10 @@
   var reveal = { at: performance.now() + 2650, fns: [] };
   function onReveal(f) { var w = reveal.at - performance.now(); if (w <= 0) f(); else reveal.fns.push(setTimeout(f, w)); }
   (function intro() {
-    var el = document.getElementById('pg-intro'); if (!el || reduce) { reveal.at = 0; if (el) el.remove(); return; }
+    var el = document.getElementById('pg-intro'); var back = /[?&]from=palace\b/.test(location.search);
+    if (back) { try { history.replaceState(null, '', location.pathname); } catch (e) {} document.body.classList.add('from-palace'); setTimeout(function () { if (typeof warp === 'function') { var w2 = warp('', 70); setTimeout(function () { w2.off(1400); }, 900); } }, 0); var fade = document.createElement('div'); fade.className = 'from-space'; document.body.appendChild(fade); requestAnimationFrame(function () { requestAnimationFrame(function () { fade.classList.add('off'); }); }); setTimeout(function () { fade.remove(); }, 2200);
+      var tries = 0; (function pull() { var G = window.__hqlab && window.__hqlab.G; if (G && G.flyTo && G.home) { try { G.flyTo([0, 0, 0], 2.2, 0); setTimeout(function () { G.flyTo([0, 0, 0], G.hd(), 2.6); }, 80); } catch (e) {} return; } if (++tries < 60) setTimeout(pull, 50); })(); }
+    if (!el || reduce || back) { reveal.at = 0; if (el) el.remove(); return; }
     var done = function () { if (!el.parentNode || el.classList.contains('skip')) return; el.classList.add('skip'); reveal.at = 0; setTimeout(function () { el.remove(); }, 500); };
     ['click', 'keydown', 'wheel', 'touchstart'].forEach(function (ev) { addEventListener(ev, done, { once: true, passive: true }); });
     setTimeout(function () { el.remove(); }, 4100);
@@ -182,4 +185,22 @@
     var need = D.projects.filter(function (p) { return p.status === 'needs'; }).length;
     tx('Paragi HQ', need + ' projects need you · ' + D.projects.length + ' projects · ' + D.districts.length + ' districts. Scroll in to unfold the map.');
   }).catch(function () { tx('Paragi HQ', 'Could not load the map data.'); });
+})();
+function warp(tone, n) { var w = document.createElement('div'); w.className = 'warp ' + (tone || ''); for (var i = 0; i < (n || 90); i++) { var s = document.createElement('i'); s.style.setProperty('--a', (Math.random() * 360).toFixed(1) + 'deg'); s.style.setProperty('--d', (Math.random() * 1.2).toFixed(2) + 's'); s.style.setProperty('--t', (.55 + Math.random() * .6).toFixed(2) + 's'); s.style.setProperty('--w', (8 + Math.random() * 22).toFixed(1) + 'vmax'); w.appendChild(s); } document.body.appendChild(w); requestAnimationFrame(function () { w.classList.add('on'); }); return { el: w, off: function (ms) { w.classList.remove('on'); w.classList.add('out'); setTimeout(function () { w.remove(); }, ms || 1200); } }; }
+/* Palace: dive into the core at light speed, flash to gold, and land in the sky above the palace */
+(function () {
+  var a = document.querySelector('a[href*="view=palace"]'); if (!a) return; var going = false;
+  a.addEventListener('click', function (e) {
+    if (e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); if (going) return; going = true; var href = a.href;
+    var reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    try { sessionStorage.setItem('pl_via', 'map'); } catch (err) {}
+    if (reduce) { location.href = href; return; }
+    document.body.classList.add('diving');
+    try { var G = window.__hqlab && window.__hqlab.G; if (G && G.flyTo) G.flyTo([0, 0, 0], 2.2, 2.4); } catch (err) {}
+    var w = warp('', 110);
+    var ov = document.createElement('div'); ov.className = 'to-palace'; ov.innerHTML = '<div><b>PARAGI</b><small>ENTERING THE PALACE</small></div>'; document.body.appendChild(ov);
+    setTimeout(function () { w.el.classList.add('gold'); }, 1200);
+    setTimeout(function () { ov.classList.add('on'); }, 1500);
+    setTimeout(function () { location.href = href; }, 2700);
+  });
 })();

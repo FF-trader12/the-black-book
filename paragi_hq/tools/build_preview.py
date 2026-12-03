@@ -49,7 +49,31 @@ def lab(out, gh_path=None):
     print(out, round(len(html) / 1024), "KB")
 
 
+def palace(out, gh_path=None):
+    """The walk-through Paragi Palace (three.js, bundled in static/palace/palace.js)."""
+    css = (HQ / "static/palace/palace.css").read_text()
+    css = re.sub(r"url\(\.\./fonts/([^)]+)\)", lambda m: f"url({b64(HQ / 'static/fonts' / m.group(1), 'font/woff2')})", css)
+    tpl = (HQ / "templates/hq_palace.html").read_text()
+    body = tpl[tpl.index('<canvas id="pl-gl"'):tpl.index("<noscript>")]
+    mark = b64(ROOT / "paragi/static/img/paragi-mark.png", "image/png")
+    body = re.sub(r"\{\{ url_for\('static', filename='img/paragi-mark.png'\) \}\}", mark, body)
+    body = re.sub(r'<form class="pl-out".*?</form>', '', body, flags=re.S)
+    body = re.sub(r"\{\{ url_for\('hq.page'\) \}\}", "#", body)
+    js = (HQ / "static/palace/palace.js").read_text().replace("</script", "<\\/script")
+    html = f"""<!DOCTYPE html>
+<html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Paragi Palace preview</title><style>{css}</style></head>
+<body class="palace" data-api="/hq/api/map" data-home="#" data-demo="1">
+{body}<script type="application/json" id="hq-static">{payload(gh_path)}</script>
+<script type="module">{js}</script>
+</body></html>"""
+    Path(out).write_text(html)
+    print(out, round(len(html) / 1024), "KB")
+
+
 def main(out, gh_path=None):
+    if "--palace" in sys.argv:
+        return palace(out, gh_path)
     if "--classic" not in sys.argv:
         return lab(out, gh_path)
     css = (HQ / "static/hq.css").read_text()
@@ -75,4 +99,4 @@ def main(out, gh_path=None):
 
 
 if __name__ == "__main__":
-    main(*[a for a in sys.argv[1:] if a != "--classic"])
+    main(*[a for a in sys.argv[1:] if a not in ("--classic", "--palace")])

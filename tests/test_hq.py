@@ -217,7 +217,7 @@ def test_sign_in_page_has_no_project_data_scripts(client):
 
 
 def test_new_templates_fit_the_strict_csp():
-    for name in ("hq_lab.html", "hq_gate.html"):
+    for name in ("hq_lab.html", "hq_gate.html", "hq_palace.html"):
         src = (ROOT / "paragi_hq/templates" / name).read_text()
         assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", src), name
         assert "<style" not in src and "style=" not in src, name
@@ -240,3 +240,17 @@ def test_lock_signs_out_and_shows_the_standby_screen(admin):
 def test_home_page_is_hq_after_login(admin):
     r = admin.get("/")
     assert r.status_code == 302 and r.headers["Location"].endswith("/hq/")
+
+
+def test_palace_walkthrough_is_admin_only_and_self_hosted(app):
+    assert "palace/palace.js" not in app.test_client().get("/hq/?view=palace").get_data(as_text=True)
+    admin = app.test_client()
+    with admin.session_transaction() as s:
+        s["admin"] = True
+    html = admin.get("/hq/?view=palace").get_data(as_text=True)
+    assert "palace/palace.js" in html and 'id="pl-gl"' in html and 'aria-label="Lock HQ"' in html
+    assert "?view=palace" in admin.get("/hq/").get_data(as_text=True)
+    assert admin.get("/hq/static/palace/palace.js").status_code == 200
+    for f in ("palace.js", "palace.css"):
+        txt = (ROOT / "paragi_hq/static/palace" / f).read_text()
+        assert "googleapis" not in txt and "cdn." not in txt and "unpkg" not in txt, f
