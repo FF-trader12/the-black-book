@@ -234,4 +234,5 @@ body.picking .pl-hint,body.picking #pl-act{opacity:0;pointer-events:none}
 .pl-top .pl-btn{white-space:nowrap}
 @media (max-width:1560px){.pl-top .pl-clk{display:none}}
 body.picking #pl-skip,body.picking #pl-map{display:none}
-@media (max-width:820px){.pl-top .pl-who{font-size:10px;padding:7px 9px;letter-spacing:.06em}.pl-who span,.pl-who-x{display:none}.mt-chat-h{margin-top:14px!important}#pl-pick{top:auto;bottom:8px;transform:translate(-50%,0);max-height:calc(100vh - 70px)}#pl-pick.on{transform:translate(-50%,0)}.pk-head b{font-size:22px}}
+@media (max-width:820px){.pl-top .pl-who{font-size:10px;padding:7px 9px;letter-spacing:.06em}.pl-who span,.pl-who-x{display:none}.mt-chat-h{margin-top:14px!important}.pk-head b{font-size:22px}}
+@media (max-width:480px){.pl-top .pl-who{display:none!important}}
