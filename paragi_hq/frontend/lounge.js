@@ -309,7 +309,7 @@ export function buildCasinoLounge(K, projects) {
   // ================================================================ SLOTS: six machines along the south wall
   const SLOT = []; const symCount = SLOT_SYMS.length;
   const stripT = tex(canvas(symCount * 128, 128, (g) => { for (let i = 0; i < symCount; i++) { const gr = g.createLinearGradient(i * 128, 0, i * 128 + 128, 0); gr.addColorStop(0, '#d9d3c4'); gr.addColorStop(.5, '#fffdf6'); gr.addColorStop(1, '#d9d3c4'); g.fillStyle = gr; g.fillRect(i * 128, 0, 128, 128); g.save(); g.translate(i * 128 + 64, 64); g.rotate(Math.PI / 2); drawSymbol(g, SLOT_SYMS[i], 92); g.restore(); g.fillStyle = 'rgba(0,0,0,.12)'; g.fillRect(i * 128, 0, 2, 128); } }));
-  const reelM = std({ map: stripT, roughness: .5 });
+  const reelM = std({ map: stripT, roughness: .5 }); const slotGlass = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: .05, transparent: true, opacity: .07, clearcoat: 1, depthWrite: false, envMapIntensity: .5 }); const payLine = new THREE.MeshBasicMaterial({ color: 0xff3030, transparent: true, opacity: .7 });
   const NAMES = [['GOLDEN', 'SEVENS'], ['ROYAL', 'CROWN'], ['DIAMOND', 'MILE'], ['LUCKY', 'SHOE'], ['CHERRY', 'GOLD'], ['THE', 'JACKPOT']];
   const bulbG = new THREE.SphereGeometry(.014, 8, 6);
   function slotMachine(x, z, i) {
@@ -320,10 +320,10 @@ export function buildCasinoLounge(K, projects) {
     rbox(.66, 1.02, .52, .05, cab, 0, 1.3, -.02, g);
     box(.62, .1, .3, cab, 0, .9, .3, g).rotation.x = -.35; // button deck
     [[-.2, 0xff4040], [-.07, 0xffd060], [.06, 0x40c0ff], [.19, 0x40ff90]].forEach(([bx, c]) => { const bt = cyl(.022, .022, .015, new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(1.2) }), bx, .955, .33, 12, g); bt.rotation.x = -.35; });
-    [[0, 1.5, .5, .03], [0, 1.16, .5, .03], [-.235, 1.33, .03, .36], [.235, 1.33, .03, .36]].forEach(([fx, fy, fw, fh]) => box(fw, fh, .05, M.gold, fx, fy, .25, g)); box(.48, .34, .02, M.black, 0, 1.33, .01, g); // the reel window frame, dark behind
-    const reels = []; for (let k = 0; k < 3; k++) { const rg = new THREE.Group(); rg.userData.dyn = 1; rg.position.set(-.15 + k * .15, 1.33, .13); g.add(rg); const rm = new THREE.Mesh(new THREE.CylinderGeometry(.11, .11, .135, 32, 1, true), reelM); rm.rotation.z = Math.PI / 2; rg.add(rm); [-1, 1].forEach((s) => { const cap = new THREE.Mesh(new THREE.CircleGeometry(.11, 24), M.black); cap.position.x = s * .068; cap.rotation.y = s * Math.PI / 2; rg.add(cap); }); const st0 = Math.floor(Math.random() * symCount); rg.rotation.x = (st0 + .5) / symCount * Math.PI * 2; reels.push({ g: rg, a: rg.rotation.x, spin: null }); }
-    const win = box(.46, .26, .005, glassM, 0, 1.33, .265, g); win.castShadow = false;
-    box(.46, .006, .01, new THREE.MeshBasicMaterial({ color: 0xff3030 }), 0, 1.33, .268, g);
+    [[0, 1.5, .5, .03], [0, 1.16, .5, .03], [-.235, 1.33, .03, .36], [.235, 1.33, .03, .36]].forEach(([fx, fy, fw, fh]) => box(fw, fh, .05, M.gold, fx, fy, .275, g)); box(.48, .34, .02, M.black, 0, 1.33, .01, g); // the reel window frame, dark behind
+    const reels = []; for (let k = 0; k < 3; k++) { const rg = new THREE.Group(); rg.userData.dyn = 1; rg.position.set(-.15 + k * .15, 1.33, .165); g.add(rg); const rm = new THREE.Mesh(new THREE.CylinderGeometry(.11, .11, .135, 32, 1, true), reelM); rm.rotation.z = Math.PI / 2; rg.add(rm); [-1, 1].forEach((s) => { const cap = new THREE.Mesh(new THREE.CircleGeometry(.11, 24), M.black); cap.position.x = s * .068; cap.rotation.y = s * Math.PI / 2; rg.add(cap); }); const st0 = Math.floor(Math.random() * symCount); rg.rotation.x = (st0 + .5) / symCount * Math.PI * 2; reels.push({ g: rg, a: rg.rotation.x, spin: null }); }
+    const win = box(.46, .3, .005, slotGlass, 0, 1.33, .295, g); win.castShadow = false;
+    box(.46, .004, .004, payLine, 0, 1.33, .299, g);
     // the topper sign with chasing bulbs
     const sc = canvas(256, 128, (c, w, h) => { const gr = c.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#1a0a04'); gr.addColorStop(1, '#3a1a08'); c.fillStyle = gr; c.fillRect(0, 0, w, h); c.textAlign = 'center'; c.fillStyle = '#ffd98a'; c.font = `600 34px ${SERIF}`; c.fillText(NAMES[i][0], w / 2, 52); c.fillStyle = '#ff6a5a'; c.font = `700 40px ${SERIF}`; c.fillText(NAMES[i][1], w / 2, 100); });
     textPlane(sc, .58, .29, 0, 2.0, .2, 0, true, g); box(.66, .37, .2, cab, 0, 2.0, .08, g);
@@ -491,7 +491,7 @@ export function buildCasinoLounge(K, projects) {
   function stepSmoke(dt, t) {
     for (const sp of SMK) { if (!sp.visible) continue; const u = sp.userData; u.age += dt; if (u.age >= u.life) { sp.visible = false; continue; }
       u.v.multiplyScalar(Math.max(0, 1 - u.drag * dt)); u.v.y += u.buoy * dt; u.v.x += Math.sin(t * 1.3 + u.seed) * .03 * dt; u.v.z += Math.cos(t * 1.1 + u.seed * 1.7) * .03 * dt;
-      sp.position.addScaledVector(u.v, dt); const k = u.age / u.life, s = u.s0 + u.grow * Math.sqrt(u.age); sp.scale.set(s, s, 1); sp.material.rotation += u.rot * dt; sp.material.opacity = u.a * Math.min(1, u.age / .25) * (1 - k) * (1 - k); }
+      sp.position.addScaledVector(u.v, dt); const k = u.age / u.life, s = u.s0 + u.grow * Math.sqrt(u.age); sp.scale.set(s, s, 1); sp.material.rotation += u.rot * dt; const dc = sp.position.distanceTo(camera.position), near = Math.min(1, Math.max(0, (dc - .25) / .6)); sp.material.opacity = u.a * near * Math.min(1, u.age / .25) * (1 - k) * (1 - k); }
   }
   // a little fallen ash: flakes that drop and land
   const flakes = []; const flakeG = new THREE.BoxGeometry(.012, .006, .012);
@@ -522,7 +522,7 @@ export function buildCasinoLounge(K, projects) {
   // ---------------------------------------------------------------- what you hold: a cigar (right hand) and your glass (left)
   const ME = { cigar: null, phase: 'none', drawing: false, drawT: 0, exhale: 0, exhaleN: 0, pose: 0, sip: 0, lastWisp: 0 };
   // camera-space poses: where things sit in your view (first person)
-  const P_REST = { p: V(.16, -.2, -.42), r: new THREE.Euler(-.12, .5, -.1) };
+  const P_REST = { p: V(.15, -.15, -.4), r: new THREE.Euler(-.08, .55, -.12) };
   const P_MOUTH = { p: V(.025, -.085, -.13), r: new THREE.Euler(.05, .12, 0) };
   const P_LOOK = { p: V(.05, -.03, -.3), r: new THREE.Euler(.1, Math.PI / 2 - .55, 0) };
   const G_REST = { p: V(-.17, -.24, -.42), r: new THREE.Euler(0, 0, 0) };
@@ -586,12 +586,12 @@ export function buildCasinoLounge(K, projects) {
     if (ME.phase === 'light') { cg.userData.layout(); return; }
     // to the mouth while drawing, back to the hand when you stop: the exhale follows a beat later
     if (ME.drawing) { ME.pose = Math.min(1, ME.pose + dt * 2.6); if (ME.pose > .8) { ME.drawT += dt; st0.heat = Math.min(1, st0.heat + dt * 1.6); st0.burnt += dt * .0016; st0.ash += dt * .0016; } if (ME.drawT > 3.2) ME.drawing = false; }
-    else { if (ME.pose > 0 && ME.drawT > 0) { ME.exhale = .45; ME.exhaleN = Math.round(10 + Math.min(1, ME.drawT / 2) * 26); ME.drawT = 0; } ME.pose = Math.max(0, ME.pose - dt * 2.2); st0.heat = Math.max(.16, st0.heat - dt * .5); st0.burnt += dt * .00004; st0.ash += dt * .00004; }
+    else { if (ME.pose > 0 && ME.drawT > 0) { ME.exhale = .45; ME.exhaleN = Math.round(8 + Math.min(1, ME.drawT / 2) * 16); ME.drawT = 0; } ME.pose = Math.max(0, ME.pose - dt * 2.2); st0.heat = Math.max(.16, st0.heat - dt * .5); st0.burnt += dt * .00004; st0.ash += dt * .00004; }
     if (ME.exhale > 0) { ME.exhale -= dt; }
     else if (ME.exhaleN > 0) { // the cloud: from your mouth, out and down a little, then rolling up and spreading
       const n = Math.min(ME.exhaleN, Math.ceil(dt * 40)); ME.exhaleN -= n; let m, f;
-      if (view.third && view.av) { headPos(view.av, HP); f = V(-Math.sin(K.cam.yaw), 0, -Math.cos(K.cam.yaw)); m = HP.clone().addScaledVector(f, .14).add(V(0, -.05, 0)); } else { f = V(0, 0, -1).applyQuaternion(camera.quaternion); m = camera.position.clone().addScaledVector(f, .22).add(V(0, -.09, 0)); }
-      for (let i = 0; i < n; i++) emit(m.clone(), f.clone().multiplyScalar(.5 + Math.random() * .6).add(V((Math.random() - .5) * .25, -.06 + Math.random() * .1, (Math.random() - .5) * .25)), { life: 4.5 + Math.random() * 2, s0: .05, grow: .42, a: .2, buoy: .07, drag: 1.4 });
+      if (view.third && view.av) { headPos(view.av, HP); f = V(-Math.sin(K.cam.yaw), 0, -Math.cos(K.cam.yaw)); m = HP.clone().addScaledVector(f, .14).add(V(0, -.05, 0)); } else { f = V(0, 0, -1).applyQuaternion(camera.quaternion); m = camera.position.clone().addScaledVector(f, .4).add(V(0, -.1, 0)); }
+      for (let i = 0; i < n; i++) emit(m.clone(), f.clone().multiplyScalar(.7 + Math.random() * .7).add(V((Math.random() - .5) * .45, -.06 + Math.random() * .1, (Math.random() - .5) * .25)), { life: 4 + Math.random() * 2, s0: .06, grow: .36, a: .085, buoy: .07, drag: 1.3, tint: .78 });
     }
     // the ember breathes: brighter when you draw, a dull glow between
     const flick = st0.heat * (.92 + Math.random() * .08); st0.heat = Math.max(.12, st0.heat); cg.userData.layout(); cg.userData.ember.material.color.multiplyScalar(.9 + flick * .2);
@@ -682,9 +682,9 @@ export function buildCasinoLounge(K, projects) {
   // keep the chips you will bet next hand separate from the stack being settled
   const origBet = hooks.bjBet; hooks.bjBet = (a) => { bjState.keepAmt = a; origBet(a); };
   const seats = {
-    casino: { pos: [BJ.x, 1.46, BJ.z + 1.38], look: [BJ.x, .62, BJ.z - .25] },
-    roulette: { pos: [RL.x - .35, 1.6, RL.z + 2.05], look: [RL.x - .45, .55, RL.z - .3] },
-    slots: { pos: [MY_SLOT.x, 1.62, MY_SLOT.z - 1.75], look: [MY_SLOT.x, 1.3, MY_SLOT.z] },
+    casino: { pos: [BJ.x, 1.62, BJ.z + 1.35], look: [BJ.x, .55, BJ.z + .3] },
+    roulette: { pos: [RL.x - .15, 2.05, RL.z + 1.85], look: [RL.x - .2, .3, RL.z - .15] },
+    slots: { pos: [MY_SLOT.x, 1.58, MY_SLOT.z - 1.3], look: [MY_SLOT.x, 1.12, MY_SLOT.z] },
     bar: { pos: [BAR.seatX, 1.58, BAR.front + .62], look: [BAR.seatX, 1.18, BAR.front - 1.3] },
     humidor: { pos: [HUM.x, 1.7, HUM.z - 2.2], look: [HUM.x, 1.25, HUM.z] },
   };
