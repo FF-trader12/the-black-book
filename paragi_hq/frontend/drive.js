@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { EDGE, TRACK_W } from './estate.js';
 import { buildCar, MODELS, PAINTS } from './cars.js';
+import { makeWorkshop, decodeKit } from './workshop.js';
 
 const L_WB = 2.69; // wheelbase
 const GEARS = [0, 17, 29, 41, 54, 67, 81, 99]; // top speed of each gear (m/s), scaled by the model
@@ -54,6 +55,11 @@ export function makeDrive(ctx, estate) {
   bCam.addEventListener('click', () => cycleCam());
   bSnd.addEventListener('click', () => setSound(!sound.on));
   keysToggle.addEventListener('click', () => keysHelp.classList.toggle('on'));
+  // the workshop next door: drive or walk onto the lift to upgrade a car
+  const glass = () => { if (car) car.userData.car.shell.children.forEach((m) => { if (m.userData.part === 'glass') m.visible = camMode !== 'cockpit'; }); };
+  const shop = makeWorkshop({ el, toast, camera, TOUCH, cam, body, meName: ctx.meName, orbitYaw: () => orbit.yaw, onSwap: (neu) => { car = neu; FL.owner = null; FL.t = 0; }, onClose: () => { glass(); snapCam(); } }, estate);
+  const shopKey = () => shop.toggle(car, Math.abs(st.vF));
+  shop.onShopBtn(shopKey);
   function camLabel() { bCam.textContent = { chase: '◎ Chase view', far: '◎ Far view', cockpit: '◉ Cockpit' }[camMode] + K('C'); }
   function cycleCam() { const o = ['chase', 'cockpit', 'far']; camMode = o[(o.indexOf(camMode) + 1) % o.length]; try { localStorage.setItem(CAM_KEY, camMode); } catch { /* */ } camLabel(); if (car) car.userData.car.shell.children.forEach((m) => { if (m.userData.part === 'glass') m.visible = camMode !== 'cockpit'; }); }
   camLabel();
@@ -120,7 +126,7 @@ export function makeDrive(ctx, estate) {
     toast(`You're in the ${info.model.name}. ${TOUCH ? 'Use the pedals and arrows on screen.' : 'W to go, S to brake, A and D to steer, Space to drift, C for the cockpit, F to get out.'}`);
   }
   function exit() {
-    if (!car) return; const c = car; car = null; horn(false); FL.t = 0; FL.crackle = 0; if (FL.parts) { FL.parts.forEach((m) => { m.visible = false; }); FL.parts.glow.material.opacity = 0; } c.userData.car.tailMat.color.setRGB(1.6, .08, .05);
+    if (!car) return; if (shop.open) shop.close(); const c = car; car = null; horn(false); FL.t = 0; FL.crackle = 0; if (FL.parts) { FL.parts.forEach((m) => { m.visible = false; }); FL.parts.glow.material.opacity = 0; } c.userData.car.tailMat.color.setRGB(1.6, .08, .05);
     // step out on the driver's side (right-hand drive)
     const sx = -Math.cos(c.rotation.y), sz = Math.sin(c.rotation.y);
     const px = c.position.x + sx * 1.9, pz = c.position.z + sz * 1.9;
@@ -136,15 +142,18 @@ export function makeDrive(ctx, estate) {
   // ------------------------------------------------ input
   addEventListener('keydown', (e) => {
     if (e.target.closest && e.target.closest('input,textarea')) return; const k = e.key.toLowerCase();
+    if (k === 'u' && !e.metaKey && !e.ctrlKey && shopKey()) { e.preventDefault(); return; }
+    if (k === 'escape' && shop.open) { shop.close(); return; }
+    if (shop.open && !car) return;
     if (k === 'f' && !e.metaKey && !e.ctrlKey) { if (car) exit(); else if (nearCar) enter(nearCar); }
-    if (!car) return;
+    if (!car || shop.open) return;
     if (k === 'c' && !e.metaKey && !e.ctrlKey) cycleCam(); if (k === 'r' && !e.metaKey && !e.ctrlKey) reset(); if (k === 'm') setSound(!sound.on); if (k === 'h') horn(true);
     if ([' ', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) e.preventDefault();
   });
   addEventListener('keyup', (e) => { if (e.key.toLowerCase() === 'h') horn(false); });
   const cvs = ctx.renderer.domElement;
-  cvs.addEventListener('pointerdown', (e) => { if (!car) return; orbit.drag = { x: e.clientX, y: e.clientY }; });
-  addEventListener('pointermove', (e) => { if (!car || !orbit.drag) return; orbit.yaw -= (e.clientX - orbit.drag.x) * .006; orbit.pitch = Math.max(-.5, Math.min(.6, orbit.pitch + (e.clientY - orbit.drag.y) * .004)); orbit.drag = { x: e.clientX, y: e.clientY }; orbit.hold = 1.6; });
+  cvs.addEventListener('pointerdown', (e) => { if (!car && !shop.open) return; orbit.drag = { x: e.clientX, y: e.clientY }; });
+  addEventListener('pointermove', (e) => { if ((!car && !shop.open) || !orbit.drag) return; orbit.yaw -= (e.clientX - orbit.drag.x) * .006; orbit.pitch = Math.max(-.5, Math.min(.6, orbit.pitch + (e.clientY - orbit.drag.y) * .004)); orbit.drag = { x: e.clientX, y: e.clientY }; orbit.hold = 1.6; });
   addEventListener('pointerup', () => { orbit.drag = null; });
   document.addEventListener('visibilitychange', () => { if (sound.ac) { if (document.hidden) sound.ac.suspend(); else if (sound.on && car) sound.ac.resume(); } });
 
@@ -174,10 +183,13 @@ export function makeDrive(ctx, estate) {
     if (Math.abs(st.x) < 62 && st.z > -40 && st.z < 70) return { grip: .95, drag: .1, tn }; // the palace court and paving
     if (Math.abs(st.x) < 6 && st.z > 60 && st.z < 300) return { grip: 1, drag: 0, tn }; // the drive
     if (Math.abs(st.x - estate.GARAGE.x) < 22 && Math.abs(st.z - estate.GARAGE.z) < 14) return { grip: 1, drag: 0, tn };
+    if (Math.abs(st.x - estate.WORKSHOP.x + 4) < 16 && Math.abs(st.z - estate.WORKSHOP.z) < 9) return { grip: 1, drag: 0, tn }; // the workshop and its apron
     return { grip: .62, drag: 2.2, tn, grass: true };
   }
   function physics(dt) {
-    const info = car.userData.car, M = info.model;
+    const info = car.userData.car, U = info.up || {}, M0 = info.model;
+    // workshop upgrades: engine stages add pull and top speed, tyres add grip, lowered suspension rolls less
+    const M = { top: M0.top * (1 + .04 * (U.eng || 0)), accel: M0.accel * (1 + .09 * (U.eng || 0)), grip: (M0.grip || 1) * [1, 1.1, 1.22][U.tyre || 0] * (info.aero === 'wing' ? 1.04 : info.aero === 'duck' ? 1.02 : 1) };
     const thr = keys.w || keys.arrowup || touch.gas ? 1 : 0, brk = keys.s || keys.arrowdown || touch.brake ? 1 : 0, hb = keys[' '] || touch.hb ? 1 : 0;
     const sIn = (keys.a || keys.arrowleft || touch.left ? 1 : 0) - (keys.d || keys.arrowright || touch.right ? 1 : 0);
     const sf = surface(); const v = st.vF, av = Math.abs(v), top = M.top * (sf.grass ? .55 : 1);
@@ -244,9 +256,10 @@ export function makeDrive(ctx, estate) {
   }
   function flame(dur, pow) { FL.t = Math.max(FL.t, dur); FL.pow = Math.max(FL.pow, pow); }
   function flameTick(dt, thr) {
-    if (FL.lastThr && !thr && st.rpm > 5200) { FL.crackle = 1.4; flame(.18, 1); pop(.75, 500, .1); }
+    const EX = (car.userData.car.up || {}).exh || 0;
+    if (FL.lastThr && !thr && st.rpm > 5200 - EX * 600) { FL.crackle = 1.4 + EX * .9; flame(.18 + EX * .06, 1 + EX * .3); pop(.75 + EX * .12, 500, .1); }
     FL.lastThr = thr;
-    if (FL.crackle > 0) { FL.crackle -= dt; if (!thr && Math.random() < dt * 9) { flame(.06 + Math.random() * .08, .5 + Math.random() * .5); pop(.3 + Math.random() * .4, 350 + Math.random() * 500, .06); } if (thr) FL.crackle = 0; }
+    if (FL.crackle > 0) { FL.crackle -= dt; if (!thr && Math.random() < dt * (9 + EX * 6)) { flame(.06 + Math.random() * .08, .5 + Math.random() * .5); pop(.3 + Math.random() * .4, 350 + Math.random() * 500, .06); } if (thr) FL.crackle = 0; }
     const parts = flameParts(car); FL.t -= dt; const on = FL.t > 0, k = on ? FL.pow * (.7 + Math.random() * .5) : 0;
     parts.forEach((m) => { m.visible = on; if (on) m.scale.set(.8 + k * .5, .6 + k * (1 + Math.random() * .6), 1); });
     parts.glow.material.opacity = on ? .4 * k : 0;
@@ -261,9 +274,9 @@ export function makeDrive(ctx, estate) {
     const c = car, info = c.userData.car;
     c.position.set(st.x, 0, st.z); c.rotation.y = st.h;
     // the body leans out of corners and squats under power
-    st.roll += (Math.max(-.07, Math.min(.07, st.aL * .006)) - st.roll) * Math.min(1, dt * 6);
+    st.roll += (Math.max(-.07, Math.min(.07, st.aL * ((car.userData.car.up || {}).low ? .0035 : .006))) - st.roll) * Math.min(1, dt * 6);
     st.pitch += (Math.max(-.045, Math.min(.045, -st.aF * .0032)) - st.pitch) * Math.min(1, dt * 6);
-    info.shell.rotation.set(st.pitch, 0, -st.roll); info.shell.position.y = Math.sin(performance.now() / 70) * .002 * Math.min(1, Math.abs(st.vF) / 30);
+    info.shell.rotation.set(st.pitch, 0, -st.roll); info.shell.position.y = info.base + Math.sin(performance.now() / 70) * .002 * Math.min(1, Math.abs(st.vF) / 30);
     info.wheels.forEach((w) => { w.spin.rotation.x += st.vF / w.r * dt; if (w.front) w.steer.rotation.y = st.steer * 1.0; });
   }
   function camTick(dt) {
@@ -333,8 +346,8 @@ export function makeDrive(ctx, estate) {
   function ghostTick(dt) {
     const list = ctx.othersCars ? ctx.othersCars() : []; ghostT -= dt;
     if (ghostT <= 0) { ghostT = .5; const seen = new Set();
-      list.forEach(({ name, car: c }) => { const key = name.toLowerCase(); seen.add(key); let gh = ghosts.get(key); const sig = c.m + '|' + c.p;
-        if (!gh || gh.sig !== sig) { if (gh) estate.root.remove(gh.obj); const mi = Math.max(0, MODELS.findIndex((m) => m.id === c.m)), pi = Math.max(0, PAINTS.findIndex((q) => q.name === c.p)); const obj = buildCar({ model: mi, paint: pi, env: scene.environment, lite: true }); obj.position.set(c.x, 0, c.z); obj.rotation.y = c.h; estate.root.add(obj); gh = { obj, sig, to: c }; ghosts.set(key, gh); }
+      list.forEach(({ name, car: c }) => { const key = name.toLowerCase(); seen.add(key); let gh = ghosts.get(key); const sig = c.m + '|' + c.p + '|' + (c.k || '');
+        if (!gh || gh.sig !== sig) { if (gh) estate.root.remove(gh.obj); const mi = Math.max(0, MODELS.findIndex((m) => m.id === c.m)), pi = Math.max(0, PAINTS.findIndex((q) => q.name === c.p)); const obj = buildCar({ model: mi, paint: pi, env: scene.environment, lite: true, up: decodeKit(c.k) }); obj.position.set(c.x, 0, c.z); obj.rotation.y = c.h; estate.root.add(obj); gh = { obj, sig, to: c }; ghosts.set(key, gh); }
         gh.to = c; });
       for (const [k, gh] of ghosts) if (!seen.has(k)) { estate.root.remove(gh.obj); ghosts.delete(k); } }
     const kk = 1 - Math.exp(-dt * 6);
@@ -342,14 +355,15 @@ export function makeDrive(ctx, estate) {
   }
 
   return {
-    get driving() { return !!car; }, get cam() { return camMode; },
+    get driving() { return !!car; }, shop, get cam() { return camMode; },
     // the driver's window sill (right-hand drive), for a cigar seen from the chase camera
     cigarSpot(out) { if (!car) return null; return car.userData.car.shell.localToWorld(out.set(-.95, 1.0, -.2)); }, heading() { return st.h; }, enter, exit, goGarage, st, place(x, z, h) { st.x = x; st.z = z; st.h = h; st.vF = st.vL = st.yaw = 0; st.rel = null; st.ti = null; snapCam(); },
     // where other people should see me: the driver's seat
-    presence() { if (!car) return null; const info = car.userData.car; return { car: { m: info.model.id, p: info.paint.name, x: +st.x.toFixed(2), z: +st.z.toFixed(2), h: +st.h.toFixed(3), v: +st.vF.toFixed(1) } }; },
+    presence() { if (!car) return null; const info = car.userData.car; return { car: { m: info.model.id, p: info.paint.name, x: +st.x.toFixed(2), z: +st.z.toFixed(2), h: +st.h.toFixed(3), v: +st.vF.toFixed(1), k: shop.kit(car) } }; },
     seatPos() { return car ? { x: st.x, y: 0, z: st.z } : null; },
     tick(dt) {
       if (estate.built) ghostTick(dt);
+      if (shop.tick(dt, car, car ? Math.abs(st.vF) : 0)) { if (car) { st.vF = st.vL = st.yaw = 0; soundTick(0); } return true; }
       if (!car) { nearTick(dt); return false; }
       const thr = physics(dt); pose(dt); flameTick(dt, thr); lightsTick(keys.s || keys.arrowdown || touch.brake); camTick(dt); hudTick(dt); soundTick(thr);
       return true;

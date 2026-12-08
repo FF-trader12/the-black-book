@@ -13,6 +13,7 @@ const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a)
 
 // ------------------------------------------------------------------ layout (palace at the origin, front door facing +z)
 export const GARAGE = { x: -60, z: 36, w: 38, d: 24, h: 7.2 };
+export const WORKSHOP = { x: -66, z: 15.5, w: 22, d: 13, h: 6.4, lift: { x: -64, z: 15.5 } };
 const TRACK_PTS = [[-280, 300], [0, 305], [280, 300], [400, 270], [470, 190], [470, 90], [410, 20], [330, -10], [300, -80], [350, -150], [430, -200], [440, -300], [360, -380], [220, -370], [120, -300], [0, -330], [-110, -400], [-260, -410], [-380, -340], [-430, -220], [-380, -120], [-300, -60], [-330, 40], [-430, 110], [-440, 220], [-380, 290]];
 export const TRACK_W = 15;
 const LAKE = { x: -215, z: 175, r: 62 };
@@ -209,6 +210,32 @@ export function makeEstate(ctx) {
     });
   }
 
+  // ------------------------------------------------ the workshop: drive onto the lift and upgrade the car
+  const LIFT = { ring: null };
+  function buildWorkshop() {
+    const W = WORKSHOP, x0 = W.x - W.w / 2, x1 = W.x + W.w / 2, z0 = W.z - W.d / 2, z1 = W.z + W.d / 2, H = W.h;
+    add(MAT.epoxy, new THREE.PlaneGeometry(W.w, W.d), at(W.x, .03, W.z, 0, 1, 1, 1, -Math.PI / 2));
+    add(MAT.concrete, boxG(W.w + 10, .1, W.d + 4), at(W.x - 4, -.045, W.z));
+    const wall = (x, z, w, d) => { add(MAT.darkPanel, boxG(w, H, d), at(x, H / 2, z)); addColl({ x0: x - w / 2, x1: x + w / 2, z0: z - d / 2, z1: z + d / 2 }); };
+    wall(W.x, z0, W.w, .4); wall(W.x, z1, W.w, .4); wall(x1, W.z, .4, W.d);
+    wall(x0, z0 + 1.5, .4, 3); wall(x0, z1 - 1.5, .4, 3); // the west side is a 7 m roller door, open
+    add(MAT.steel, boxG(.5, .9, 7.4), at(x0, H - .45, W.z)); add(MAT.led, boxG(.08, .08, 7), at(x0 - .26, H - .92, W.z));
+    add(MAT.darkPanel, boxG(W.w + 1, .45, W.d + 1), at(W.x, H + .22, W.z)); add(MAT.gold, boxG(W.w + 1.1, .14, .14), at(W.x, H + .5, z1 + .5)); add(MAT.led, boxG(W.w + 1.05, .05, .05), at(W.x, H + .02, z1 + .52));
+    for (let i = 0; i < 3; i++) add(MAT.ledWhite, boxG(W.w - 6, .05, .45), at(W.x, H - .03, z0 + 3 + i * 3.5));
+    // the lift: a raised platform with a glowing ring and yellow and black edges
+    const L = W.lift; add(MAT.steel, new THREE.CylinderGeometry(3.4, 3.5, .12, 48), at(L.x, .06, L.z));
+    LIFT.ring = new THREE.Mesh(new THREE.TorusGeometry(3.45, .05, 6, 64), MAT.led.clone()); LIFT.ring.rotation.x = Math.PI / 2; LIFT.ring.position.set(L.x, .13, L.z); LIFT.ring.userData.dyn = 1; root.add(LIFT.ring);
+    // tool walls, a tyre rack, compressors and benches
+    for (let i = 0; i < 5; i++) { add(MAT.red, boxG(1.4, 1, .7), at(x0 + 4 + i * 1.5, .5, z1 - .6)); add(MAT.steel, boxG(1.42, .04, .72), at(x0 + 4 + i * 1.5, 1.02, z1 - .6)); }
+    add(MAT.darkPanel, boxG(8, 2.4, .1), at(x0 + 7, 2.6, z1 - .26)); for (let i = 0; i < 26; i++) add(MAT.steel, boxG(.04, .25 + (i % 4) * .08, .04), at(x0 + 3.3 + i * .29, 2.6, z1 - .34));
+    for (let r = 0; r < 3; r++) for (let i = 0; i < 8; i++) add(MAT.tyreWall, new THREE.TorusGeometry(.32, .13, 8, 16), at(x1 - .7, .55 + r * .85, z0 + 1.5 + i * .55, Math.PI / 2));
+    // rims on the wall in each finish
+    [MAT.gold, MAT.steel, MAT.darkPanel, MAT.white].forEach((m, i) => add(m, new THREE.TorusGeometry(.3, .06, 8, 20), at(W.x + 1 + i * 1.2, 2.4, z0 + .3)));
+    signMesh('PARAGI WORKSHOP', 'DRIVE ONTO THE LIFT · U TO UPGRADE', 10, 2.2, x0 - .32, H + 1.7, W.z, -Math.PI / 2); add(MAT.darkPanel, boxG(.3, 2.6, 10.6), at(x0 - .1, H + 1.7, W.z));
+    signMesh('PARAGI WORKSHOP', 'PAINT · WHEELS · AERO · EXHAUST · ENGINE · TYRES', 8, 1.8, x1 - .25, 3.6, W.z, -Math.PI / 2);
+    light(L.x, H - .5, L.z, 0xfff1e0, 80, 22);
+  }
+
   // ------------------------------------------------ hills, forest, the horizon
   function buildLand(groundMat) {
     const RA = SMALL ? 96 : 160, RR = SMALL ? 22 : 34, rIn = 595, rOut = 3400; const pos = [], uv = [], col = [], idx = [];
@@ -312,7 +339,7 @@ export function makeEstate(ctx) {
   let built = false, building = false;
   function build(onDone) {
     if (built || building) return; building = true;
-    const steps = [() => widenWorld(), () => buildTrack(), () => buildGarage(), () => { const g = findGround(); buildLand(g && g.material); }, () => buildLake(), () => clearPalaceTrees(), () => flush(), () => { built = true; building = false; root.visible = true; if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true; onDone && onDone(); }];
+    const steps = [() => widenWorld(), () => buildTrack(), () => buildGarage(), () => buildWorkshop(), () => { const g = findGround(); buildLand(g && g.material); }, () => buildLake(), () => clearPalaceTrees(), () => flush(), () => { built = true; building = false; root.visible = true; if (renderer.shadowMap) renderer.shadowMap.needsUpdate = true; onDone && onDone(); }];
     let i = 0; const next = () => { const t0 = performance.now(); while (i < steps.length && performance.now() - t0 < 12) { try { steps[i](); } catch (e) { console.warn('estate step', i, e); } i++; } if (i < steps.length) setTimeout(next, 0); };
     next();
   }
@@ -326,8 +353,8 @@ export function makeEstate(ctx) {
   }
   palaceColliders(); // now, before the Palace merges its meshes into big batches
   return {
-    root, build, get built() { return built; }, CARS, S, NS, LEN, get startI() { return startI; }, START_LIGHTS, trackNear, near, hillAt, GARAGE,
-    tick(t) { if (built && root.visible) WATER.forEach((f) => f(t)); },
+    root, build, get built() { return built; }, CARS, WORKSHOP, LIFT, env, logoImg, swapCar(old, neu) { const i = CARS.indexOf(old); neu.position.copy(old.position); neu.rotation.copy(old.rotation); neu.userData.car.home = old.userData.car.home; neu.userData.car.id = old.userData.car.id; root.remove(old); root.add(neu); if (i >= 0) CARS[i] = neu; }, S, NS, LEN, get startI() { return startI; }, START_LIGHTS, trackNear, near, hillAt, GARAGE,
+    tick(t) { if (built && root.visible) { WATER.forEach((f) => f(t)); if (LIFT.ring) LIFT.ring.material.color.setScalar(1 + Math.sin(t * 3) * .4).multiply(new THREE.Color(1, .78, .48)); } },
     show(on) { if (built) root.visible = on; },
     spawnOnTrack(i) { const s = S[((i % NS) + NS) % NS]; return { x: s.x, z: s.z, ry: Math.atan2(s.tx, s.tz) }; },
   };

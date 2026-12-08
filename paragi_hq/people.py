@@ -115,6 +115,7 @@ def clean_look(raw):
 
 
 CAR_MODELS = ("vento", "saetta", "nera")
+KIT_RE = re.compile(r"^[0-9]{7}$")  # workshop upgrades: aero, rims, lowered, exhaust, engine, tyres, calipers
 PAINT_RE = re.compile(r"^[A-Za-z ]{1,24}$")
 
 
@@ -124,7 +125,8 @@ def clean_car(raw):
         return None
     paint = raw.get("p") if isinstance(raw.get("p"), str) and PAINT_RE.match(raw.get("p")) else ""
     return {"m": raw["m"], "p": paint, "x": _num(raw.get("x"), -800, 800), "z": _num(raw.get("z"), -800, 800),
-            "h": _num(raw.get("h"), -1000, 1000), "v": _num(raw.get("v"), -60, 120)}
+            "h": _num(raw.get("h"), -1000, 1000), "v": _num(raw.get("v"), -60, 120),
+            "k": raw["k"] if isinstance(raw.get("k"), str) and KIT_RE.fullmatch(raw["k"]) else ""}
 
 
 def _seat_for(data, key, is_owner, table):
