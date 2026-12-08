@@ -15,6 +15,8 @@ import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { makeCasino } from './games.js';
 import { makePeople } from './people.js';
 import { buildAvatar, pose } from './avatar.js';
+import { makeEstate } from './estate.js'; // the garage, the circuit, the lake and the hills (built when you go outside)
+import { makeDrive } from './drive.js'; // getting into a car and driving it
 import { buildCasinoLounge } from './lounge.js';
 
 const body = document.body;
@@ -1121,13 +1123,15 @@ const cv = renderer.domElement;
 cv.addEventListener('pointerdown', (e) => { drag = { x: e.clientX, y: e.clientY }; moved = 0; cv.setPointerCapture(e.pointerId); });
 cv.addEventListener('pointermove', (e) => { if (!drag) { hover(e); return; } const dx = e.clientX - drag.x, dy = e.clientY - drag.y; moved += Math.abs(dx) + Math.abs(dy); drag = { x: e.clientX, y: e.clientY }; if (moved > 4) { cam.fly = null; cam.yaw += dx * .0042; cam.pitch = Math.max(-1.1, Math.min(1.1, cam.pitch + dy * .0036)); } });
 cv.addEventListener('pointerup', (e) => { if (drag && moved < 6) tap(e); drag = null; });
-cv.addEventListener('wheel', (e) => { e.preventDefault(); cam.fly = null; const f = lookVec(); f.y = 0; f.normalize(); const step = -Math.sign(e.deltaY) * 1.2; tryMove(f.multiplyScalar(step)); }, { passive: false });
+cv.addEventListener('wheel', (e) => { e.preventDefault(); if (DRIVE && DRIVE.driving) return; cam.fly = null; const f = lookVec(); f.y = 0; f.normalize(); const step = -Math.sign(e.deltaY) * 1.2; tryMove(f.multiplyScalar(step)); }, { passive: false });
 addEventListener('keydown', (e) => { if (e.target.closest && e.target.closest('input,textarea')) return; keys[e.key.toLowerCase()] = true; if (e.key === 'Escape') { if (seated) stand(); else closeMeeting(); closePanel(); LG && LG.closeHumidor(); closeFind(); } const lk = e.key.toLowerCase(); if ((lk === 'k' && (e.metaKey || e.ctrlKey)) || (e.key === '/' && !e.metaKey && !e.ctrlKey)) { e.preventDefault(); keys[lk] = false; openFind(); return; } if (e.metaKey || e.ctrlKey || e.altKey) return; if (lk === 'v') setView(!third); if (lk === 'p' && LG && !e.repeat) LG.puff(true); if (lk === 'k' && LG) LG.sip(); });
 addEventListener('keyup', (e) => { keys[e.key.toLowerCase()] = false; if (e.key.toLowerCase() === 'p' && LG) LG.puff(false); });
 const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
 function pick(e, list) { const r = cv.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); return ray.intersectObjects(list, false)[0]; }
 function hover(e) { const h = pick(e, clickables); cv.style.cursor = h && h.distance < 60 ? 'pointer' : 'grab'; }
 function tap(e) {
+  if (DRIVE && DRIVE.driving) return;
+  if (ESTATE && ESTATE.built && ESTATE.root.visible) { const r = cv.getBoundingClientRect(); ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(ndc, camera); const hc = ray.intersectObjects(ESTATE.CARS, true)[0]; if (hc && hc.distance < 30) { let o = hc.object; while (o && !ESTATE.CARS.includes(o)) o = o.parent; if (o) { DRIVE.enter(o); return; } } }
   const hit = pick(e, [...clickables, ...floors]);
   if (!hit) return; const o = hit.object;
   if (o.userData.proj) { const p = o.userData.proj; openPanel(p); if (p._view && camera.position.distanceTo(p._view.pos) > 1.5) { const k = p._loc; if ((regionAt(camera.position) || cam.here) === k || (k && k.startsWith('v_') && regionAt(camera.position) === k)) { const c = new THREE.CatmullRomCurve3([camera.position.clone(), p._view.pos.clone()]); cam.fly = { curve: c, t: 0, dur: Math.max(.9, c.getLength() / 5), look: p._view.look.clone(), yaw0: cam.yaw, pitch0: cam.pitch, k }; } else routeTo(k, p._view); } return; }
@@ -1162,7 +1166,7 @@ function keyWalk(dt) {
 }
 
 // ---------------------------------------------------------------- sit down: the casino in the lounge, meetings in the den and boardroom
-let casino = null, seated = null, people = null;
+let casino = null, seated = null, people = null; let ESTATE = null, DRIVE = null;
 const SEATS = {
   casino: () => ({ ...LG.seats.casino, room: 'lounge' }),
   roulette: () => ({ ...LG.seats.roulette, room: 'lounge' }),
@@ -1290,9 +1294,11 @@ async function start() {
   if (!QL.spots) { const sp = []; scene.traverse((o) => { if (o.isSpotLight) sp.push(o); }); sp.forEach((o) => { scene.remove(o); if (o.target) scene.remove(o.target); }); }
   if ($('#pl-meet')) { holoBoard(MEET.trade, pr); holoBoard(MEET.board, pr); }
   if ($('#pl-casino')) casino = makeCasino($('#pl-casino'), () => stand(), LG ? LG.hooks : {});
-  people = makePeople({ envFor: (rr) => { const pm = new THREE.PMREMGenerator(rr); const t = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose(); return t; }, scene, camera, cam, regionAt, seatPose, el, body, toast, roomName: (k) => (R[k] && R[k].name) || (k === 'grounds' ? 'The Grounds' : ''), goTo: (p) => { if (seated) stand(); const k = p.room && (LOC[p.room] ? p.room : null); if (k) routeTo(k); } });
+  people = makePeople({ extra: () => DRIVE && DRIVE.presence(), envFor: (rr) => { const pm = new THREE.PMREMGenerator(rr); const t = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose(); return t; }, scene, camera, cam, regionAt, seatPose, el, body, toast, roomName: (k) => (R[k] && R[k].name) || (k === 'grounds' ? 'The Grounds' : ''), goTo: (p) => { if (seated) stand(); const k = p.room && (LOC[p.room] ? p.room : null); if (k) routeTo(k); } });
   people.onSeat = (seat) => { if (!seated || !seatAt || (seat[0] === seatAt[0] && seat[1] === seatAt[1])) return; seatAt = seat; const v = seatView(seat[0], seat[1]); camera.position.set(...v.pos); setLook(camera.position, new THREE.Vector3(...v.look)); };
   people.start();
+  ESTATE = makeEstate({ scene, renderer, camera, SMALL, light, logoSrc: ($('#pl-veil img') || {}).src });
+  DRIVE = makeDrive({ scene, camera, renderer, cam, keys, body, toast, el, EYE, SMALL, REDUCED, fov0: camera.fov, onDrive: (on) => { if (on) { if (seated) stand(); closePanel(); cam.fly = null; } else { cam.here = 'grounds'; } }, othersCars: () => ((people && people.others) || []).filter((p) => p.car).map((p) => ({ name: p.name, car: p.car })) }, ESTATE);
   const merged = mergeStatic(); renderer.shadowMap.needsUpdate = true; if (/[?&]debug=1/.test(location.search)) console.log('merged', merged, 'meshes; quality', QLEVEL);
   const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: QL.msaa });
   composer = new EffectComposer(renderer, rt); composer.addPass(new RenderPass(scene, camera));
@@ -1319,7 +1325,7 @@ async function start() {
   if (via === 'map' && !intro && !REDUCED) { body.classList.add('via-map'); const w = warp('gold', 90); setTimeout(() => w.off(1600), 1400); if (cam.fly) cam.fly.dur = 12; }
   sinceLastVisit(pr, intro ? 2500 : 16000);
   body.classList.add('ready'); setTimeout(() => body.classList.add('in'), 60);
-  window.__palace = { scene, renderer, LG: () => LG, casino: () => casino, people: () => people, seatPose, go: routeTo, tryMove, floorAt, regionAt, setView, act: (k) => ACTS[k] && ACTS[k](), R, LOC, cam, camera, PROJ, open: openPanel, sit, stand, SEATS, skip: () => { if (cam.fly) cam.fly.t = .999; } };
+  window.__palace = { scene, renderer, drive: () => DRIVE, estate: () => ESTATE, LG: () => LG, casino: () => casino, people: () => people, seatPose, go: routeTo, tryMove, floorAt, regionAt, setView, act: (k) => ACTS[k] && ACTS[k](), R, LOC, cam, camera, PROJ, open: openPanel, sit, stand, SEATS, skip: () => { if (cam.fly) cam.fly.t = .999; } };
   requestAnimationFrame(loop);
 }
 // third person: a camera behind your own character. The walking logic keeps using the eye position; only the view moves.
@@ -1357,14 +1363,16 @@ function setQuality(q) { try { localStorage.setItem(QKEY, q); } catch { /* */ } 
 const QNAME = { auto: 'Auto', high: 'High', medium: 'Medium', low: 'Low' };
 function loop() {
   requestAnimationFrame(loop); if (document.hidden) return; const raw = clock.getDelta(), dt = Math.min(.05, raw), t = clock.elapsedTime;
-  const p0 = camera.position.clone(); if (cam.fly) stepFly(dt); keyWalk(dt); updateAction(); cam.moving = p0.distanceToSquared(camera.position) > 1e-6;
+  const driving = !!DRIVE && DRIVE.tick(dt); // in a car, drive.js moves the camera
+  const p0 = camera.position.clone(); if (!driving) { if (cam.fly) stepFly(dt); keyWalk(dt); } updateAction(); cam.moving = p0.distanceToSquared(camera.position) > 1e-6;
   if (people) people.tick(dt, t);
-  camera.lookAt(camera.position.clone().add(lookVec()));
+  if (!driving) camera.lookAt(camera.position.clone().add(lookVec()));
   updateLights(); autoRes(raw);
   if (!paused) anim.forEach((f) => f(t));
   if (GRADE) GRADE.uniforms.uT.value = (t * 60) % 1000; const here2 = regionAt(camera.position); MIRRORS.forEach((m) => { const r = m.userData.room; m.visible = here2 === (r === R.hall ? 'hall' : 'trade') || (here2 === 'pass' && Math.abs(camera.position.x - r.x) < r.w / 2 + 6) || (here2 === 'grounds' && r === R.hall && camera.position.z < 30); });
   if (AO) AO.enabled = !!here2 && here2 !== 'grounds' && !here2.startsWith('v_');
-  const tp = thirdPerson(dt, t); if (LG) LG.tick(dt, t, { third: tp, av: tp ? meAv : null }, Math.min(.25, raw)); composer.render(); if (tp) camera.position.copy(EYEV); // the view stays where it rendered for taps; the walk logic gets the eye back
+  if (ESTATE) { const out = driving || !here2 || here2 === 'grounds' || here2.startsWith('v_'); if (out && !ESTATE.built && !cam.fly) ESTATE.build(); ESTATE.show(out); ESTATE.tick(t); }
+  const tp = driving ? (meAv && (meAv.visible = false), false) : thirdPerson(dt, t); if (LG) LG.tick(dt, t, { third: tp, av: tp ? meAv : null }, Math.min(.25, raw)); composer.render(); if (tp) camera.position.copy(EYEV); // the view stays where it rendered for taps; the walk logic gets the eye back
   if (t - last > .1) { drawMap(); last = t; const c = $('#pl-clk'); if (c) c.textContent = new Date().toLocaleTimeString('en-GB'); }
 }
 const warp = (function () { function warp(tone, n) { var w = document.createElement('div'); w.className = 'warp ' + (tone || ''); for (var i = 0; i < (n || 90); i++) { var s = document.createElement('i'); s.style.setProperty('--a', (Math.random() * 360).toFixed(1) + 'deg'); s.style.setProperty('--d', (Math.random() * 1.2).toFixed(2) + 's'); s.style.setProperty('--t', (.55 + Math.random() * .6).toFixed(2) + 's'); s.style.setProperty('--w', (8 + Math.random() * 22).toFixed(1) + 'vmax'); w.appendChild(s); } document.body.appendChild(w); requestAnimationFrame(function () { w.classList.add('on'); }); return { el: w, off: function (ms) { w.classList.remove('on'); w.classList.add('out'); setTimeout(function () { w.remove(); }, ms || 1200); } }; }

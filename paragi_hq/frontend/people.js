@@ -41,8 +41,9 @@ export function makePeople(o) {
   async function beat(extra) {
     if (!ready || (inflight && !extra) || (document.hidden && !extra)) return null;
     inflight = true;
-    const p = camera.position, room = regionAt(p) || '';
-    const data = { x: p.x, y: Math.max(0, p.y - 1.7), z: p.z, ry: cam.yaw, room, sit: sitting, moving: !!cam.moving, ...(look || {}) };
+    const ex = (o.extra && o.extra()) || null; // the car I'm driving, if any (drive.js)
+    const p = ex && ex.car ? { x: ex.car.x, y: 1.7, z: ex.car.z } : camera.position, room = ex && ex.car ? 'grounds' : regionAt(p) || '';
+    const data = { x: p.x, y: Math.max(0, p.y - 1.7), z: p.z, ry: cam.yaw, room, sit: sitting, moving: !!cam.moving, ...(look || {}), ...(ex || {}) };
     try {
       const r = await post(api.presence, data); if (r.status === 401) { location.href = body.dataset.home || '/hq/'; return null; } if (!r.ok) return null;
       const j = await r.json(); others = j.people || []; sync();
@@ -83,7 +84,7 @@ export function makePeople(o) {
       let d = a.ry - g.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); g.rotation.y += d * k;
       const speed = before.distanceTo(g.position) / Math.max(dt, 1e-3);
       pose(g, a.sit ? 'sit' : speed > .35 || (a.p && a.p.moving) ? 'walk' : 'stand', t);
-      g.visible = camera.position.distanceTo(g.position) > .5;
+      g.visible = camera.position.distanceTo(g.position) > .5 && !(a.p && a.p.car); // in a car: the car is drawn instead
     }
   }
 

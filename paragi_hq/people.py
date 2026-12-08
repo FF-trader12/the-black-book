@@ -114,6 +114,19 @@ def clean_look(raw):
     return out
 
 
+CAR_MODELS = ("vento", "saetta", "nera")
+PAINT_RE = re.compile(r"^[A-Za-z ]{1,24}$")
+
+
+def clean_car(raw):
+    """The car someone is driving round the estate, if any: a known model, a paint name and where it is."""
+    if not isinstance(raw, dict) or raw.get("m") not in CAR_MODELS:
+        return None
+    paint = raw.get("p") if isinstance(raw.get("p"), str) and PAINT_RE.match(raw.get("p")) else ""
+    return {"m": raw["m"], "p": paint, "x": _num(raw.get("x"), -800, 800), "z": _num(raw.get("z"), -800, 800),
+            "h": _num(raw.get("h"), -1000, 1000), "v": _num(raw.get("v"), -60, 120)}
+
+
 def _seat_for(data, key, is_owner, table):
     """Keep the seat already held at this table, else the first free one. The boardroom head is the owner's."""
     seats = TABLES.get(table)
@@ -139,18 +152,19 @@ def heartbeat(store, key, name, role, raw):
     raw = raw if isinstance(raw, dict) else {}
     look = clean_look(raw)
     room = raw.get("room") if isinstance(raw.get("room"), str) and ROOM_RE.match(raw.get("room")) else ""
-    pos = {"x": _num(raw.get("x"), -600, 600), "y": _num(raw.get("y"), 0, 400), "z": _num(raw.get("z"), -600, 600),
+    pos = {"x": _num(raw.get("x"), -800, 800), "y": _num(raw.get("y"), 0, 400), "z": _num(raw.get("z"), -800, 800),
            "ry": _num(raw.get("ry"), -100, 100), "moving": bool(raw.get("moving"))}
     sit = raw.get("sit") if raw.get("sit") in TABLES else None
+    car = clean_car(raw.get("car"))
 
     def fn(data, now):
         seat = None
         if sit:
             i = _seat_for(data, key, role == "owner", sit)
             seat = [sit, i] if i is not None else None
-        data["people"][key] = {"name": name, "role": role, "at": now, "room": room, "seat": seat, **pos, **look}
+        data["people"][key] = {"name": name, "role": role, "at": now, "room": room, "seat": seat, "car": car, **pos, **look}
         others = [{"name": p["name"], "owner": p.get("role") == "owner", "room": p.get("room", ""), "seat": p.get("seat"),
-                   "x": p.get("x", 0), "y": p.get("y", 0), "z": p.get("z", 0), "ry": p.get("ry", 0), "moving": p.get("moving", False), **{k: p.get(k) for k in LOOK_KEYS}, "ago": round(now - p.get("at", now), 1)}
+                   "x": p.get("x", 0), "y": p.get("y", 0), "z": p.get("z", 0), "ry": p.get("ry", 0), "moving": p.get("moving", False), "car": p.get("car"), **{k: p.get(k) for k in LOOK_KEYS}, "ago": round(now - p.get("at", now), 1)}
                   for k, p in sorted(data["people"].items()) if k != key]
         return seat, others, data["seq"]
     seat, others, seq = store.update(fn)
