@@ -14,9 +14,10 @@
     <span class="ho-st" id="ho-st"><i></i><span id="ho-state">LOADING</span></span><span class="ho-sp"></span>
     <span class="ho-clk" id="ho-clk">--:--:--</span>
     <button type="button" class="ho-btn" data-ho="city" aria-pressed="false" aria-label="Switch city mode">◇ City: off</button>
-    <button type="button" class="ho-btn gd ho-wide" data-ho="money" aria-label="Money in and out per business">£ Money</button>
+    {% if links.summary %}<button type="button" class="ho-btn gd ho-wide" data-ho="money" aria-label="Money in and out per business">£ Money</button>{% endif %}
     <button type="button" class="ho-btn ho-wide" data-ho="code" aria-label="Live GitHub: repos, open PRs and commits">⎇ Code</button>
     <a class="ho-btn gd ho-wide" href="{{ url_for('hq.page') }}?view=palace" aria-label="Walk through the Paragi Palace">♛ Palace</a>
+    {% if links.admins %}<a class="ho-btn ho-wide" href="{{ links.admins }}" aria-label="Add or remove admin logins">👥 Admins</a>{% endif %}
     <button type="button" class="ho-btn gd" data-ho="tune" aria-label="Change the colours">⚙ Tune</button>
     <button type="button" class="ho-btn" data-ho="fs" aria-label="Full screen">⛶ Full screen</button>
     <button type="button" class="ho-btn" data-ho="pause" aria-label="Pause motion">❚❚ Pause</button>
@@ -24,10 +25,11 @@
     <form class="ho-out" method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><button class="ho-btn" type="submit" aria-label="Sign out">⏻ Sign out</button></form>
     <button type="button" class="ho-btn ho-menu-btn" data-ho="menu" aria-label="Menu" aria-expanded="false">☰</button></div>
   <nav class="ho-menu" id="ho-menu" hidden aria-label="HQ menu">
-    <button type="button" data-ho="money">£ Money</button>
+    {% if links.summary %}<button type="button" data-ho="money">£ Money</button>{% endif %}
     <button type="button" data-ho="code">⎇ Code</button>
     <a href="{{ url_for('hq.page') }}?view=palace">♛ Palace</a>
     {% if links.money %}<a href="{{ links.money }}">▤ Full money deck</a>{% endif %}
+    {% if links.admins %}<a href="{{ links.admins }}">👥 Admin logins</a>{% endif %}
     <button type="button" data-ho="tune">⚙ Tune colours</button>
     <button type="button" data-ho="fs">⛶ Full screen</button>
     <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="from" value="lock"><button type="submit">🔒 Lock</button></form>
@@ -44,6 +46,6 @@
 </div>
 <noscript><p>Paragi HQ needs JavaScript.</p></noscript>
 <script src="{{ url_for('hq.static', filename='lab/galaxy.js') }}"></script>
-<script src="{{ url_for('hq.static', filename='lab/hqlab.js') }}?v=2"></script>
+<script src="{{ url_for('hq.static', filename='lab/hqlab.js') }}?v=3"></script>
 </body>
 </html>

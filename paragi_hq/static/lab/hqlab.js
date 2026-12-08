@@ -192,7 +192,7 @@
   function moneyPanel() {
     var P = sidePanel('money', '£', 'Money in and out', 'l'); if (!P) return;
     var api = body.dataset.summary, deck = body.dataset.money, pb = P.el.querySelector('.ho-pb');
-    if (!api) { pb.innerHTML = '<p class="ho-note">The money deck isn\'t installed on this server.</p>'; return; }
+    if (!api) { pb.innerHTML = '<p class="ho-note">Money figures aren\'t part of your login. Ask the owner if you need them.</p>'; return; }
     Promise.all([fetchJSON(api), body.dataset.markets ? fetchJSON(body.dataset.markets).catch(function () { return null; }) : null]).then(function (r) {
       var j = r[0], mk = r[1], cur0 = (j.businesses && j.businesses[0] && j.businesses[0].currency) || 'GBP', bs = j.businesses || [], t = j.totals || {}, tw = t.this_week || {}, lw = t.last_week || {};
       var live = bs.filter(function (b) { return b.status === 'live' || b.status === 'demo'; }).length;
@@ -266,11 +266,11 @@
   var api = body.dataset.api + (body.dataset.demo ? '?demo=1' : '');
   getJSON(api).then(function (j) {
     D = j;
-    var st = $('ho-st'), age = j.age_hours;
+    var st = $('ho-st'), age = j.age_hours, fr = j.freshness || {};
     var days = Math.round((age || 0) / 24);
-    $('ho-state').textContent = j.stale ? 'DATA ' + days + (days === 1 ? ' DAY' : ' DAYS') + ' OLD' : 'LIVE';
-    st.classList.toggle('stale', !!j.stale); st.classList.toggle('old', !!j.stale && days >= 7);
-    st.title = 'Project map snapshot: ' + new Date(j.snapshot).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (j.stale ? '. Older than 48 hours, so it may be out of date.' : '') + (j.source_error ? ' ' + j.source_error : '');
+    $('ho-state').textContent = (innerWidth < 700 && fr.short) || fr.label || (j.stale ? 'DATA ' + days + (days === 1 ? ' DAY' : ' DAYS') + ' OLD' : 'LIVE');
+    st.classList.toggle('stale', !!j.stale); st.classList.toggle('old', fr.level === 'error' || fr.level === 'late' || (!!j.stale && days >= 7));
+    st.title = fr.detail || ('Project map snapshot: ' + new Date(j.snapshot).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
     if (j.source_error) st.classList.add('stale');
     loadGH();
     mk();

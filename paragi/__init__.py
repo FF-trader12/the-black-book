@@ -10,11 +10,10 @@ from functools import wraps
 
 from flask import Flask, Response, abort, current_app, jsonify, redirect, render_template, request, session, url_for
 from werkzeug.middleware.proxy_fix import ProxyFix
-from werkzeug.security import check_password_hash
 
 from .lockout import Lockout
 
-from . import sources
+from . import accounts, sources
 
 VERSION = "1.0.0"
 log = logging.getLogger("paragi")
@@ -68,18 +67,7 @@ def create_app(config=None):
         lockout.fail(ip)
 
     def login_configured():
-        return bool(os.getenv("ADMIN_PASSWORD_HASH", "").strip() or os.getenv("ADMIN_PASSWORD", ""))
-
-    def check_credentials(username, password):
-        want_user = os.getenv("ADMIN_USERNAME", "admin")
-        user_ok = hmac.compare_digest(username.encode(), want_user.encode())
-        pw_hash = os.getenv("ADMIN_PASSWORD_HASH", "").strip()
-        if pw_hash:
-            pw_ok = check_password_hash(pw_hash, password)
-        else:
-            plain = os.getenv("ADMIN_PASSWORD", "")
-            pw_ok = bool(plain) and hmac.compare_digest(password.encode(), plain.encode())
-        return user_ok and pw_ok
+        return accounts.owner_configured()
 
     def csrf_token():
         if "csrf" not in session:
@@ -95,13 +83,43 @@ def create_app(config=None):
     # Other Paragi tools (e.g. the Paragi HQ blueprint) get a top-bar link when registered.
     app.jinja_env.globals["has_blueprint"] = lambda name: name in current_app.blueprints
 
-    def require_login(view):
+    @app.before_request
+    def refresh_account():
+        # Every request re-checks the signed-in admin against the current settings, so removing someone from
+        # PARAGI_USERS (or changing what they can see) takes effect at once, not when their cookie runs out.
+        if not session.get("admin"):
+            return
+        name = session.get("user") or accounts.owner_name()  # sessions from before multi-admin are the owner's
+        acct = accounts.find(name)
+        if acct is None or (session.get("role", "owner") == "owner") != (acct["role"] == "owner"):
+            session.clear()
+            return
+        session["user"], session["role"] = acct["name"], acct["role"]
+
+    def require_login(view, money=False):
         @wraps(view)
         def wrapped(*args, **kwargs):
             if not session.get("admin"):
                 if request.path.startswith("/api/"):
                     return jsonify(error="login required"), 401
                 return redirect(url_for("login"))
+            if money and not accounts.sees_money(session.get("role")):
+                if request.path.startswith("/api/"):
+                    return jsonify(error="your login doesn't include the money figures"), 403
+                return redirect(url_for("hq.page") if has_hq() else url_for("login"))
+            return view(*args, **kwargs)
+        return wrapped
+
+    def require_money(view):
+        return require_login(view, money=True)
+
+    def require_owner(view):
+        @wraps(view)
+        def wrapped(*args, **kwargs):
+            if not session.get("admin"):
+                return redirect(url_for("login"))
+            if session.get("role") != "owner":
+                abort(403)
             return view(*args, **kwargs)
         return wrapped
 
@@ -138,10 +156,11 @@ def create_app(config=None):
             ip = client_ip()
             if locked_out(ip):
                 error, code = "Too many tries. Wait 15 minutes and try again.", "locked"
-            elif check_credentials(request.form.get("username", ""), request.form.get("password", "")):
+            elif (acct := accounts.check(request.form.get("username", ""), request.form.get("password", ""))):
                 session.clear()
                 session.permanent = True
                 session["admin"] = True
+                session["user"], session["role"] = acct["name"], acct["role"]
                 return redirect(url_for("hq.page" if has_hq() else "dashboard"))
             else:
                 record_fail(ip)
@@ -160,7 +179,7 @@ def create_app(config=None):
         return redirect(url_for("login"))
 
     @app.route("/")
-    @require_login
+    @require_money
     def dashboard():
         # Owner (2 Dec 2026): once logged in it is only Paragi HQ.
         if has_hq():
@@ -168,17 +187,46 @@ def create_app(config=None):
         return render_template("dashboard.html", data=sources.summary(), version=VERSION)
 
     @app.route("/money")
-    @require_login
+    @require_money
     def money():
         # The money deck: money in and out per business, this week vs last. Opened from inside Paragi HQ
         # (login still lands on HQ, owner 2 Dec 2026).
         return render_template("dashboard.html", data=sources.summary(), version=VERSION)
 
     @app.route("/api/summary")
-    @require_login
+    @require_money
     def api_summary():
         fresh = request.args.get("fresh") == "1"
         return jsonify(sources.summary(use_cache=not fresh))
+
+    @app.route("/admins", methods=["GET", "POST"])
+    @require_owner
+    def admins():
+        """Owner only: add or remove extra admins. Builds the new PARAGI_USERS value to paste into Render; nothing is
+        stored here because Render's free disk is wiped on every deploy."""
+        users = accounts.extra_users()
+        error, new_value, done = None, None, None
+        form = {"name": "", "access": "team"}
+        if request.method == "POST":
+            check_csrf()
+            action = request.form.get("action")
+            if action == "add":
+                form = {"name": request.form.get("name", "").strip(), "access": request.form.get("access", "team")}
+                pw = request.form.get("password", "")
+                error = accounts.validate_new(form["name"], form["access"], pw, users)
+                if not error:
+                    line = accounts.entry(form["name"], form["access"], pw)
+                    new_value = (accounts.serialise(users) + ";" if users else "") + line
+                    done = f"Ready to add {form['name']}."
+                    form = {"name": "", "access": "team"}
+            elif action == "remove":
+                key = request.form.get("name", "").lower()
+                if key in users:
+                    gone = users.pop(key)["name"]
+                    new_value = accounts.serialise(users)
+                    done = f"Ready to remove {gone}."
+        return render_template("admins.html", users=list(accounts.extra_users().values()), owner=accounts.owner_name(),
+                               error=error, new_value=new_value, done=done, form=form)
 
     @app.route("/health")
     def health():
