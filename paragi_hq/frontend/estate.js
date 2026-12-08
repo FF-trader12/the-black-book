@@ -13,7 +13,7 @@ const sstep = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a)
 
 // ------------------------------------------------------------------ layout (palace at the origin, front door facing +z)
 export const GARAGE = { x: -60, z: 36, w: 38, d: 24, h: 7.2 };
-export const WORKSHOP = { x: -66, z: 15.5, w: 22, d: 13, h: 6.4, lift: { x: -64, z: 15.5 } };
+export const WORKSHOP = { x: -81, z: 15.5, w: 22, d: 13, h: 6.4, lift: { x: -79, z: 15.5 } };
 const TRACK_PTS = [[-280, 300], [0, 305], [280, 300], [400, 270], [470, 190], [470, 90], [410, 20], [330, -10], [300, -80], [350, -150], [430, -200], [440, -300], [360, -380], [220, -370], [120, -300], [0, -330], [-110, -400], [-260, -410], [-380, -340], [-430, -220], [-380, -120], [-300, -60], [-330, 40], [-430, 110], [-440, 220], [-380, 290]];
 export const TRACK_W = 15;
 const LAKE = { x: -215, z: 175, r: 62 };
@@ -233,7 +233,7 @@ export function makeEstate(ctx) {
     [MAT.gold, MAT.steel, MAT.darkPanel, MAT.white].forEach((m, i) => add(m, new THREE.TorusGeometry(.3, .06, 8, 20), at(W.x + 1 + i * 1.2, 2.4, z0 + .3)));
     signMesh('PARAGI WORKSHOP', 'DRIVE ONTO THE LIFT · U TO UPGRADE', 10, 2.2, x0 - .32, H + 1.7, W.z, -Math.PI / 2); add(MAT.darkPanel, boxG(.3, 2.6, 10.6), at(x0 - .1, H + 1.7, W.z));
     signMesh('PARAGI WORKSHOP', 'PAINT · WHEELS · AERO · EXHAUST · ENGINE · TYRES', 8, 1.8, x1 - .25, 3.6, W.z, -Math.PI / 2);
-    light(L.x, H - .5, L.z, 0xfff1e0, 80, 22);
+    light(L.x, H - .5, L.z, 0xfff1e0, 80, 22); light(x0 + 4, H - .6, W.z, 0xffe6c8, 40, 16);
   }
 
   // ------------------------------------------------ hills, forest, the horizon
@@ -321,7 +321,7 @@ export function makeEstate(ctx) {
       if (dirty) o.instanceMatrix.needsUpdate = true;
     });
   }
-  function onRoad(x, z, pad) { for (let i = 0; i < NS; i++) { const s = S[i]; if ((s.x - x) ** 2 + (s.z - z) ** 2 < (TRACK_W / 2 + 4 + pad) ** 2) return true; } for (const rd of ROADS.slice(1)) for (const s of rd) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (5 + pad) ** 2) return true; return false; }
+  function onRoad(x, z, pad) { if (Math.abs(x - WORKSHOP.x + 3) < WORKSHOP.w / 2 + 8 + pad && Math.abs(z - WORKSHOP.z) < WORKSHOP.d / 2 + 3 + pad) return true; for (let i = 0; i < NS; i++) { const s = S[i]; if ((s.x - x) ** 2 + (s.z - z) ** 2 < (TRACK_W / 2 + 4 + pad) ** 2) return true; } for (const rd of ROADS.slice(1)) for (const s of rd) if ((s.x - x) ** 2 + (s.z - z) ** 2 < (5 + pad) ** 2) return true; return false; }
   // the Palace itself and its villages: solid for cars (walls, columns, hedges, cottages)
   function palaceColliders() {
     const bb = new THREE.Box3();

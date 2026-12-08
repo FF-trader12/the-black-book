@@ -74,7 +74,7 @@ export function makeWorkshop(ctx, estate) {
     const grip = (M.grip || 1) * [1, 1.1, 1.22][u.tyre || 0] * (wing ? 1.04 : duck ? 1.02 : 1);
     stats.replaceChildren(
       statBar('Power', M.accel * (1 + .09 * (u.eng || 0)) / 15), statBar('Top speed', M.top * (1 + .04 * (u.eng || 0)) / 115),
-      statBar('Grip', grip / 1.65), statBar('Handling', (grip / 1.65) * .8 + (u.low ? .2 : .08)), statBar('Pops and bangs', .25 + (u.exh || 0) * .37));
+      statBar('Grip', grip / 1.65), statBar('Handling', (grip / 1.65) * .8 + (u.low ? .2 : .08)), statBar(innerWidth <= 760 ? 'Pops' : 'Pops and bangs', .25 + (u.exh || 0) * .37));
   }
   function drawRows() {
     body.replaceChildren();
@@ -94,7 +94,7 @@ export function makeWorkshop(ctx, estate) {
   function apply() {
     const target = S.mode === 'walk' ? S.preview : S.car;
     const neu = rebuild(target, S.pi, { ...S.up });
-    if (S.mode === 'walk') S.preview = neu; else { S.car = neu; ctx.onSwap(neu); }
+    if (S.mode === 'walk') S.preview = neu; else { S.car = neu; if (S.mode === 'drive') ctx.onSwap(neu); }
     save(S.car.userData.car.id, S.pi, S.up); label(); drawStats(); drawRows();
   }
   function choose(id, v) {
@@ -118,20 +118,19 @@ export function makeWorkshop(ctx, estate) {
   }
   function open(mode, c) {
     if (S.open) return; S.open = true; S.mode = mode; S.t = 0; panel.hidden = false; shopBtn.hidden = true; ctx.body.classList.add('in-shop');
-    S.back = { pos: camera.position.clone(), yaw: ctx.cam.yaw, pitch: ctx.cam.pitch };
+    S.back = { pos: camera.position.clone(), yaw: ctx.cam.yaw, pitch: ctx.cam.pitch }; S.fov0 = camera.fov;
     pick.classList.toggle('walk', mode === 'walk');
     if (mode === 'walk') showPreview(c || estate.CARS[0]);
     else { S.car = c; S.pi = c.userData.car.pi; S.up = { ...(c.userData.car.up || {}) }; label(); drawStats(); drawRows(); }
   }
   function close() {
-    if (!S.open) return; S.open = false; panel.hidden = true; ctx.body.classList.remove('in-shop');
-    if (S.mode === 'walk') {
+    if (!S.open) return; S.open = false; panel.hidden = true; ctx.body.classList.remove('in-shop'); if (camera.fov !== S.fov0) { camera.fov = S.fov0; camera.updateProjectionMatrix(); }
+    if (S.mode !== 'drive') {
       // put the real car in the garage into the new spec, then take the copy off the lift
       const real = S.car, info = real.userData.car;
-      if (info.pi !== S.pi || encodeKit(info.up) !== encodeKit(S.up)) rebuild(real, S.pi, { ...S.up });
-      estate.root.remove(S.preview); disposeCar(S.preview); S.preview = null;
+      if (S.mode === 'walk') { if (info.pi !== S.pi || encodeKit(info.up) !== encodeKit(S.up)) rebuild(real, S.pi, { ...S.up }); estate.root.remove(S.preview); disposeCar(S.preview); S.preview = null; }
       camera.position.copy(S.back.pos); ctx.cam.yaw = S.back.yaw; ctx.cam.pitch = S.back.pitch;
-      toast('Saved. Your car is waiting in the garage.');
+      toast(S.mode === 'walk' ? 'Saved. Your car is waiting in the garage.' : 'Saved. Hop in and drive it off the lift.');
     } else { ctx.onClose(); toast('Saved to your garage. Drive off the lift when you are ready.'); }
     S.mode = null;
   }
@@ -143,15 +142,16 @@ export function makeWorkshop(ctx, estate) {
     S.t += dt; const a = -Math.PI / 2 + .9 + Math.sin(S.t * .25) * .75 + ctx.orbitYaw(), c = S.mode === 'walk' ? S.preview : S.car;
     const wide = innerWidth > 900 && !TOUCH ? 1.6 : 0; // keep the car clear of the panel on the right
     const sheet = TOUCH || innerWidth <= 760; // on a phone the panel is a sheet along the bottom, so lift the car into the top half
-    camera.position.set(c.position.x + Math.sin(a) * (sheet ? 7.4 : 6.4), sheet ? 2.9 : 2.1, c.position.z + Math.cos(a) * (sheet ? 7.4 : 6.4));
-    look.set(c.position.x, sheet ? -1.6 : .7, c.position.z); camera.lookAt(look);
+    camera.position.set(c.position.x + Math.sin(a) * 6.2, sheet ? 3.4 : 2.1, c.position.z + Math.cos(a) * 6.2);
+    look.set(c.position.x, sheet ? -2.4 : .7, c.position.z); camera.lookAt(look);
+    const fov = sheet ? 92 : S.fov0; if (Math.abs(camera.fov - fov) > .1) { camera.fov += (fov - camera.fov) * Math.min(1, dt * 6); camera.updateProjectionMatrix(); }
     if (wide) { camera.updateMatrixWorld(); const rx = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0); camera.position.addScaledVector(rx, wide); }
   }
 
   let hintT = 0;
   return {
-    get open() { return S.open; }, open, close, encodeKit, decodeKit,
-    toggle(drivingCar, speed) { if (S.open) { close(); return true; } const p = drivingCar ? drivingCar.position : camera.position; if (!estate.built || !onLift(p.x, p.z, drivingCar ? 3.6 : 4.2)) return false; if (drivingCar && speed > 2) { toast('Stop on the lift first.'); return true; } open(drivingCar ? 'drive' : 'walk', drivingCar); return true; },
+    get open() { return S.open; }, close, encodeKit, decodeKit,
+    toggle(drivingCar, speed) { if (S.open) { close(); return true; } const p = drivingCar ? drivingCar.position : camera.position; if (!estate.built || !onLift(p.x, p.z, drivingCar ? 3.6 : 4.2)) return false; if (drivingCar && speed > 2) { toast('Stop on the lift first.'); return true; } const parked = drivingCar ? null : estate.CARS.find((c) => onLift(c.position.x, c.position.z, 2.6)); open(drivingCar ? 'drive' : parked ? 'park' : 'walk', drivingCar || parked); return true; },
     // runs every frame; returns true while the panel owns the camera
     tick(dt, drivingCar, speed) {
       if (estate.built) { applySaved(); if (queue.length) drainQueue(drivingCar); }

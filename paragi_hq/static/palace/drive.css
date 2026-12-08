@@ -79,10 +79,12 @@ body.in-shop .dv-hud,body.in-shop .dv-enter,body.in-shop #pl-act,body.in-shop #p
 .dv-shop-f{display:flex;gap:8px;justify-content:space-between;padding:12px 16px;border-top:1px solid var(--line,rgba(214,177,106,.2))}
 .dv-shop-done{border-color:var(--gold,#d6b16a);background:rgba(214,177,106,.16)}
 @media (pointer:coarse),(max-width:760px){
-  .dv-shop{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:56vh}
+  .dv-shop{left:8px;right:8px;top:auto;bottom:8px;width:auto;max-height:48vh}
+  .dv-shop-h{padding:10px 14px 8px}.dv-shop-stats{padding:8px 14px 4px;gap:4px}
   .dv-shop-stats{grid-template-columns:1fr 1fr;column-gap:12px}
-  .dv-shop-stats p{grid-template-columns:70px 1fr}
+  .dv-shop-stats p{grid-template-columns:64px 1fr}
   body.driving .dv-shop-btn{bottom:250px}
+  body.in-shop #pl-toasts{bottom:auto;top:76px}
   .dv-chip{padding:8px 12px}
   .dv-chip.sw{width:34px;height:34px}
 }

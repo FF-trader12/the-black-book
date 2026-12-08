@@ -13,7 +13,7 @@ from paragi_hq import people
 ROOT = Path(__file__).resolve().parents[1]
 FRONT = ROOT / "paragi_hq/frontend"
 BUNDLE = (ROOT / "paragi_hq/static/palace/palace.js").read_text()
-NEW = {n: (FRONT / n).read_text() for n in ("cars.js", "estate.js", "drive.js")}
+NEW = {n: (FRONT / n).read_text() for n in ("cars.js", "estate.js", "drive.js", "workshop.js")}
 
 
 @pytest.fixture
@@ -71,7 +71,10 @@ def test_presence_passes_only_a_clean_car():
     assert people.clean_car(None) is None
     assert people.clean_car({"m": "tank"}) is None
     c = people.clean_car({"m": "vento", "p": "Verde Mantis<script>", "x": 99999, "z": -5, "h": 1.2, "v": 300, "extra": "x"})
-    assert c == {"m": "vento", "p": "", "x": 800.0, "z": -5.0, "h": 1.2, "v": 120.0}
+    assert c == {"m": "vento", "p": "", "x": 800.0, "z": -5.0, "h": 1.2, "v": 120.0, "k": ""}
+    assert people.clean_car({"m": "nera", "k": "3121326"})["k"] == "3121326"
+    for bad in ("31213260", "abc", "3121326\n", 3121326, "<b>1234</b>"):
+        assert people.clean_car({"m": "nera", "k": bad})["k"] == ""
 
 
 def test_heartbeat_shares_my_car_with_everyone_else(tmp_path):
@@ -80,3 +83,23 @@ def test_heartbeat_shares_my_car_with_everyone_else(tmp_path):
     out = people.heartbeat(store, "boss", "Boss", "owner", {"char": "chairman"})
     sam = [p for p in out["people"] if p["name"] == "Sam"][0]
     assert sam["car"]["m"] == "saetta" and sam["x"] == 300
+
+
+def test_workshop_ships_with_upgrades_saved_per_person():
+    w = NEW["workshop.js"]
+    assert "PARAGI WORKSHOP" in BUNDLE and "Upgrade this car" in BUNDLE
+    assert "pl_garage_" in w and "meName" in w  # each login keeps its own garage
+    for part in ("Paint", "Wheels", "Brake calipers", "Aero kit", "Suspension", "Exhaust", "Engine", "Tyres"):
+        assert part in w
+    assert "buildWorkshop" in NEW["estate.js"] and "swapCar" in NEW["estate.js"]
+    assert "disposeCar" in NEW["cars.js"]  # an old car's own meshes are freed when it is rebuilt
+    # upgrades change the drive: engine stage, tyres and the exhaust's pops
+    d = NEW["drive.js"]
+    assert "U.eng" in d and "U.tyre" in d and "EX * " in d
+    # other people see your build through the kit code
+    assert "k: shop.kit(car)" in d and "decodeKit(c.k)" in d
+
+
+def test_drive_css_has_the_workshop_panel():
+    css = (ROOT / "paragi_hq/static/palace/drive.css").read_text()
+    assert ".dv-shop{" in css and ".dv-chip" in css and "body.in-shop" in css
