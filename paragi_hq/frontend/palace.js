@@ -899,7 +899,7 @@ async function start() {
   flushInst(); buildMenu(groups); PROJ.push(...pr);
   if ($('#pl-meet')) { holoBoard(MEET.trade, pr); holoBoard(MEET.board, pr); }
   if ($('#pl-casino')) casino = makeCasino($('#pl-casino'), () => stand());
-  people = makePeople({ scene, camera, cam, regionAt, seatPose, el, body, toast, roomName: (k) => (R[k] && R[k].name) || (k === 'grounds' ? 'The Grounds' : ''), goTo: (p) => { if (seated) stand(); const k = p.room && (LOC[p.room] ? p.room : null); if (k) routeTo(k); } });
+  people = makePeople({ envFor: (rr) => { const pm = new THREE.PMREMGenerator(rr); const t = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose(); return t; }, scene, camera, cam, regionAt, seatPose, el, body, toast, roomName: (k) => (R[k] && R[k].name) || (k === 'grounds' ? 'The Grounds' : ''), goTo: (p) => { if (seated) stand(); const k = p.room && (LOC[p.room] ? p.room : null); if (k) routeTo(k); } });
   people.onSeat = (seat) => { if (!seated || !seatAt || (seat[0] === seatAt[0] && seat[1] === seatAt[1])) return; seatAt = seat; const v = seatView(seat[0], seat[1]); camera.position.set(...v.pos); setLook(camera.position, new THREE.Vector3(...v.look)); };
   people.start();
   const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: HIGH ? 4 : 2 });

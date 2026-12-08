@@ -25,6 +25,7 @@ CHAT_MAX_LEN = 400
 # Characters to pick from (drawn in the browser by paragi_hq/frontend/people.js).
 CHARACTERS = ("chairman", "trader", "strategist", "captain", "android", "analyst")
 SKINS = 5
+HAIRS = 6
 # Meeting tables. Boardroom: seat 0 is the head of the table and is kept for the owner; 1-12 are the side chairs.
 TABLES = {"board": 13, "trade": 1}
 ROOM_RE = re.compile(r"^[a-z_0-9]{1,16}$")
@@ -91,7 +92,8 @@ def clean_look(raw):
     char = raw.get("char") if raw.get("char") in CHARACTERS else None
     skin = int(_num(raw.get("skin"), 0, SKINS - 1))
     colour = raw.get("colour") if isinstance(raw.get("colour"), str) and COLOUR_RE.match(raw.get("colour")) else "#c9a25a"
-    return {"char": char, "skin": skin, "colour": colour.lower()}
+    hair = int(_num(raw.get("hair"), 0, HAIRS - 1))
+    return {"char": char, "skin": skin, "hair": hair, "colour": colour.lower()}
 
 
 def _seat_for(data, key, is_owner, table):
@@ -130,7 +132,7 @@ def heartbeat(store, key, name, role, raw):
             seat = [sit, i] if i is not None else None
         data["people"][key] = {"name": name, "role": role, "at": now, "room": room, "seat": seat, **pos, **look}
         others = [{"name": p["name"], "owner": p.get("role") == "owner", "room": p.get("room", ""), "seat": p.get("seat"),
-                   "x": p.get("x", 0), "y": p.get("y", 0), "z": p.get("z", 0), "ry": p.get("ry", 0), "moving": p.get("moving", False), "char": p.get("char"), "skin": p.get("skin", 0),
+                   "x": p.get("x", 0), "y": p.get("y", 0), "z": p.get("z", 0), "ry": p.get("ry", 0), "moving": p.get("moving", False), "char": p.get("char"), "skin": p.get("skin", 0), "hair": p.get("hair", 0),
                    "colour": p.get("colour", "#c9a25a"), "ago": round(now - p.get("at", now), 1)}
                   for k, p in sorted(data["people"].items()) if k != key]
         return seat, others, data["seq"]

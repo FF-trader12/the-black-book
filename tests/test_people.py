@@ -176,7 +176,7 @@ def test_people_see_each_other_with_their_characters(app):
 
 def test_bad_presence_values_are_cleaned():
     look = people.clean_look({"char": "<script>", "skin": 99, "colour": "red;"})
-    assert look == {"char": None, "skin": people.SKINS - 1, "colour": "#c9a25a"}
+    assert look == {"char": None, "skin": people.SKINS - 1, "hair": 0, "colour": "#c9a25a"}
 
 
 def test_head_of_the_table_is_kept_for_the_owner(app):
