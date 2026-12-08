@@ -1194,6 +1194,7 @@ function seatView(table, i) {
 }
 let seatAt = null;
 async function sit(kind) {
+  if (kind === 'bar' && third && !seated) { barStanding(); return; }
   if (!$('#pl-meet') || !$('#pl-casino')) return;
   let sd = SEATS[kind](); closePanel();
   const table = kind === 'meet-board' ? 'board' : kind === 'meet-trade' ? 'trade' : null;
@@ -1218,10 +1219,12 @@ const ACTS = {
   money: () => { if (body.dataset.money) location.href = body.dataset.money; else toast('Money is hidden for your login.'); },
   space: () => leave(body.dataset.home || '/hq/'),
   up: () => routeTo('gallery'),
-  humidor: () => { if (seated) stand(); goView('lounge', LG.seats.humidor, () => LG.openHumidor()); },
+  humidor: () => { if (third && !seated) { LG.openHumidor(); return; } if (seated) stand(); goView('lounge', LG.seats.humidor, () => LG.openHumidor()); }, // third person: pick one right where you stand
   cashier: () => { if (!casino) return; const c = casino.chips(); if (c < 10000) { casino.topup(); toast('The cashier tops you back up to 10,000 play chips. Play chips only: nothing to cash out.'); } else toast('You have ' + c.toLocaleString('en-GB') + ' play chips. Play chips only: nothing to cash out.'); },
 };
 // fly to a spot in a room and look at something, then do a thing (the humidor)
+// third person at the bar: walk up and stand at the counter (no stool, the camera stays behind you); the bartender pours and hands it over
+function barStanding() { closePanel(); const sd = SEATS.bar(); goView('lounge', { pos: [sd.pos[0], EYE, sd.pos[2] + .35], look: [sd.look[0], EYE - .25, sd.look[2]] }, () => LG.sitBar({ hand: true })); }
 function goView(room, sd, then) {
   const view = { pos: new THREE.Vector3(...sd.pos), look: new THREE.Vector3(...sd.look) };
   if (regionAt(camera.position) === room) { const c = new THREE.CatmullRomCurve3([camera.position.clone(), view.pos]); cam.fly = { curve: c, t: 0, dur: Math.max(.9, c.getLength() / 4), look: view.look, yaw0: cam.yaw, pitch0: cam.pitch, k: room, then }; }
@@ -1378,7 +1381,7 @@ function loop() {
   if (GRADE) GRADE.uniforms.uT.value = (t * 60) % 1000; const here2 = regionAt(camera.position); MIRRORS.forEach((m) => { const r = m.userData.room; m.visible = here2 === (r === R.hall ? 'hall' : 'trade') || (here2 === 'pass' && Math.abs(camera.position.x - r.x) < r.w / 2 + 6) || (here2 === 'grounds' && r === R.hall && camera.position.z < 30); });
   if (AO) AO.enabled = !!here2 && here2 !== 'grounds' && !here2.startsWith('v_');
   if (ESTATE) { const out = driving || !here2 || here2 === 'grounds' || here2.startsWith('v_'); if (out && !ESTATE.built && !cam.fly) ESTATE.build(); ESTATE.show(out); ESTATE.tick(t); }
-  const tp = driving ? (meAv && (meAv.visible = false), false) : thirdPerson(dt, t); if (LG) { try { LG.tick(dt, t, { third: tp, av: tp ? meAv : null, car: driving ? carView() : null }, Math.min(.25, raw)); } catch (err) { console.warn('lounge tick', err); } } composer.render(); if (tp) camera.position.copy(EYEV); // the view stays where it rendered for taps; the walk logic gets the eye back
+  const tp = driving ? (meAv && (meAv.visible = false), false) : thirdPerson(dt, t); if (LG) { try { LG.tick(dt, t, { third: tp, av: tp ? meAv : null, car: driving ? carView() : null }, Math.min(.25, raw)); } catch (err) { console.warn('lounge tick', err); } } try { composer.render(); } finally { if (tp) camera.position.copy(EYEV); } // always step back to your eyes, even if a frame fails, or third person drifts backwards // the view stays where it rendered for taps; the walk logic gets the eye back
   if (t - last > .1) { drawMap(); last = t; const c = $('#pl-clk'); if (c) c.textContent = new Date().toLocaleTimeString('en-GB'); }
 }
 const warp = (function () { function warp(tone, n) { var w = document.createElement('div'); w.className = 'warp ' + (tone || ''); for (var i = 0; i < (n || 90); i++) { var s = document.createElement('i'); s.style.setProperty('--a', (Math.random() * 360).toFixed(1) + 'deg'); s.style.setProperty('--d', (Math.random() * 1.2).toFixed(2) + 's'); s.style.setProperty('--t', (.55 + Math.random() * .6).toFixed(2) + 's'); s.style.setProperty('--w', (8 + Math.random() * 22).toFixed(1) + 'vmax'); w.appendChild(s); } document.body.appendChild(w); requestAnimationFrame(function () { w.classList.add('on'); }); return { el: w, off: function (ms) { w.classList.remove('on'); w.classList.add('out'); setTimeout(function () { w.remove(); }, ms || 1200); } }; }

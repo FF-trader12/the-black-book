@@ -435,7 +435,9 @@ export function buildCasinoLounge(K, projects) {
       // and slid across the marble to you, easing to a stop on the coaster
       const g0 = drink.position.clone(); await play(.25, (k) => { reachT.bartender = { i: 0, target: g0.clone().add(V(0, .05, .02)), w: k }; });
       await play(.75, (k) => { const e = 1 - Math.pow(1 - k, 2.6); drink.position.lerpVectors(g0, SERVE, e); drink.rotation.y = e * .4; reachT.bartender = { i: 0, target: drink.position.clone().add(V(0, .05, .02)), w: 1 - clamp01((k - .25) / .4) }; });
-      D.onBar = true; ui();
+      D.onBar = true;
+      if (handOver || (view.third && view.av)) { handOver = false; D.onBar = false; D.held = true; atBar = false; uiKey = ''; toast('Your whisky. K to sip.'); }
+      ui();
     } finally { pouring = false; }
   }
 
@@ -583,7 +585,7 @@ export function buildCasinoLounge(K, projects) {
     // two first puffs to get it going
     for (let i = 0; i < 2; i++) { await puffOnce(.8); await wait(.4); }
   }
-  let lastSpec = null;
+  let lastSpec = null, handOver = false;
   async function lightAnywhere() {
     if (ME.cigar && ME.phase !== 'none') return;
     const spec = lastSpec || CIGARS[0];
@@ -712,7 +714,7 @@ export function buildCasinoLounge(K, projects) {
   };
   return {
     tick, hooks, seats, puff, sip, lightAnywhere, knockAsh, putOut, openHumidor, closeHumidor, pour: pourWhisky,
-    sitBar() { atBar = true; uiKey = ''; ui(); if (!drink.visible || D.level <= .003) pourWhisky(); },
+    sitBar(o) { atBar = true; uiKey = ''; handOver = !!(o && o.hand); ui(); if (!drink.visible || D.level <= .003) pourWhisky(); else if (handOver && D.onBar) { handOver = false; D.onBar = false; D.held = true; atBar = false; uiKey = ''; ui(); toast('You pick up your glass. K to sip.'); } },
     stand() { if (atBar && D.onBar && D.level > .003) { D.onBar = false; D.held = true; toast('You take your glass with you. K to sip.'); } atBar = false; uiKey = ''; ui(); },
     holding: () => !!ME.cigar || D.held,
     state: () => ({ cigar: ME.cigar ? { ...ME.cigar.userData.st, spec: ME.cigar.userData.st.spec.id } : null, phase: ME.phase, drink: { ...D, visible: drink.visible }, pouring, roulette: { W: RLS.W, inPocket: RLS.ball.inPocket } }),
