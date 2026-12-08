@@ -328,7 +328,9 @@ export function makeDrive(ctx, estate) {
   }
 
   return {
-    get driving() { return !!car; }, enter, exit, goGarage, st, place(x, z, h) { st.x = x; st.z = z; st.h = h; st.vF = st.vL = st.yaw = 0; st.rel = null; st.ti = null; snapCam(); },
+    get driving() { return !!car; }, get cam() { return camMode; },
+    // the driver's window sill (right-hand drive), for a cigar seen from the chase camera
+    cigarSpot(out) { if (!car) return null; return car.userData.car.shell.localToWorld(out.set(-.95, 1.0, -.2)); }, heading() { return st.h; }, enter, exit, goGarage, st, place(x, z, h) { st.x = x; st.z = z; st.h = h; st.vF = st.vL = st.yaw = 0; st.rel = null; st.ti = null; snapCam(); },
     // where other people should see me: the driver's seat
     presence() { if (!car) return null; const info = car.userData.car; return { car: { m: info.model.id, p: info.paint.name, x: +st.x.toFixed(2), z: +st.z.toFixed(2), h: +st.h.toFixed(3), v: +st.vF.toFixed(1) } }; },
     seatPos() { return car ? { x: st.x, y: 0, z: st.z } : null; },
