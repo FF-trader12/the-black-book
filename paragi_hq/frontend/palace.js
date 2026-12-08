@@ -1304,7 +1304,7 @@ async function start() {
   people.onSeat = (seat) => { if (!seated || !seatAt || (seat[0] === seatAt[0] && seat[1] === seatAt[1])) return; seatAt = seat; const v = seatView(seat[0], seat[1]); camera.position.set(...v.pos); setLook(camera.position, new THREE.Vector3(...v.look)); };
   people.start();
   ESTATE = makeEstate({ scene, renderer, camera, SMALL, light, logoSrc: ($('#pl-veil img') || {}).src });
-  DRIVE = makeDrive({ scene, camera, renderer, cam, keys, body, toast, el, EYE, SMALL, REDUCED, fov0: camera.fov, onDrive: (on) => { if (on) { if (seated) stand(); closePanel(); cam.fly = null; } else { cam.here = 'grounds'; } }, othersCars: () => ((people && people.others) || []).filter((p) => p.car).map((p) => ({ name: p.name, car: p.car })) }, ESTATE);
+  DRIVE = makeDrive({ scene, camera, renderer, cam, keys, body, toast, el, EYE, SMALL, REDUCED, fov0: camera.fov, meName: () => people && people.me && people.me.name, onDrive: (on) => { if (on) { if (seated) stand(); closePanel(); cam.fly = null; } else { cam.here = 'grounds'; } }, othersCars: () => ((people && people.others) || []).filter((p) => p.car).map((p) => ({ name: p.name, car: p.car })) }, ESTATE);
   const merged = mergeStatic(); renderer.shadowMap.needsUpdate = true; if (/[?&]debug=1/.test(location.search)) console.log('merged', merged, 'meshes; quality', QLEVEL);
   const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: QL.msaa });
   composer = new EffectComposer(renderer, rt); composer.addPass(new RenderPass(scene, camera));

@@ -31,7 +31,7 @@ export function makeDrive(ctx, estate) {
   lapBox.append(el('small', 'dv-lap-h', 'PARAGI CIRCUIT · 4.6 KM'), lapNow, lapLast, lapBest, lapTip);
   const btns = el('div', 'dv-btns');
   const bCam = el('button', 'pl-btn', ''); const bSnd = el('button', 'pl-btn', ''); const K = (k) => (TOUCH ? '' : ' (' + k + ')'); const bReset = el('button', 'pl-btn', '⟲ Reset' + K('R')); const bOut = el('button', 'pl-btn dv-out', '⏏ Get out' + K('F'));
-  [bCam, bSnd, bReset, bOut].forEach((b) => { b.type = 'button'; btns.append(b); });
+  [bCam, bSnd, bReset, bOut].forEach((b) => { b.type = 'button'; b.addEventListener('click', () => b.blur()); btns.append(b); });
   const keysHelp = el('div', 'dv-keys');
   keysHelp.innerHTML = '';
   [['W / ↑', 'Accelerate'], ['S / ↓', 'Brake, then reverse'], ['A D / ← →', 'Steer'], ['Space', 'Handbrake (drift)'], ['C', 'Cockpit / chase / far view'], ['Drag', 'Look around'], ['H', 'Horn'], ['M', 'Sound on or off'], ['R', 'Back on the track'], ['F', 'Get out']].forEach(([k, v]) => { const row = el('p'); row.append(el('kbd', '', k), el('span', '', v)); keysHelp.append(row); });
@@ -60,7 +60,10 @@ export function makeDrive(ctx, estate) {
 
   // ------------------------------------------------ sound, all made in code
   const sound = { on: true, ac: null, n: {} };
-  try { sound.on = localStorage.getItem(SND_KEY) !== '0'; } catch { /* */ }
+  // sound on or off is your own setting: kept for your login, whichever car you take, and never shared with anyone else
+  const sndKey = () => { const n = ctx.meName && ctx.meName(); return n ? SND_KEY + '_' + String(n).toLowerCase() : SND_KEY; };
+  const loadSound = () => { try { const v = localStorage.getItem(sndKey()); sound.on = v == null ? localStorage.getItem(SND_KEY) !== '0' : v !== '0'; } catch { /* private mode */ } };
+  loadSound();
   function sndLabel() { bSnd.textContent = (sound.on ? '🔊 Sound' : '🔇 Sound off') + K('M'); }
   sndLabel();
   function audio() {
@@ -80,8 +83,18 @@ export function makeDrive(ctx, estate) {
     n.intake = noise('bandpass', 900, .8); n.squeal = noise('bandpass', 1900, 9); n.wind = noise('lowpass', 500, .5); n.buf = buf; n.comp = comp;
     return ac;
   }
-  function setSound(on) { sound.on = on; try { localStorage.setItem(SND_KEY, on ? '1' : '0'); } catch { /* */ } sndLabel(); if (on) { audio(); if (sound.ac) sound.ac.resume(); } else if (sound.ac) sound.ac.suspend(); }
-  function pop(vol = .5, f = 600, dur = .08) { const ac = sound.ac; if (!ac || !sound.on || ac.state !== 'running') return; const s = ac.createBufferSource(); s.buffer = sound.n.buf; const fl = ac.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = f; fl.Q.value = 1.2; const g = ac.createGain(); const t = ac.currentTime; g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + dur); s.connect(fl); fl.connect(g); g.connect(sound.n.comp); s.start(t, Math.random()); s.stop(t + dur + .02); }
+  function setSound(on) { sound.on = on; try { localStorage.setItem(sndKey(), on ? '1' : '0'); } catch { /* */ } sndLabel(); if (on) { audio(); if (sound.ac) sound.ac.resume(); } else if (sound.ac) sound.ac.suspend(); }
+  // a bang: a low thump, a sharp crack and a short rattle, straight to the speakers (not squashed by the engine's compressor)
+  function pop(vol = .5, f = 600, dur = .08) {
+    const ac = sound.ac; if (!ac || !sound.on || ac.state !== 'running') return; const n = sound.n, t = ac.currentTime;
+    if (!n.bang) { n.bang = ac.createGain(); n.bang.gain.value = 1; const sh = ac.createWaveShaper(); const c = new Float32Array(512); for (let i = 0; i < 512; i++) { const x = i / 256 - 1; c[i] = Math.tanh(x * 4); } sh.curve = c; n.bang.connect(sh); sh.connect(n.master); }
+    const v = Math.min(1, vol * 1.6);
+    const o = ac.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(140 + Math.random() * 40, t); o.frequency.exponentialRampToValueAtTime(38, t + .12);
+    const og = ac.createGain(); og.gain.setValueAtTime(v * .9, t); og.gain.exponentialRampToValueAtTime(.001, t + .16); o.connect(og); og.connect(n.bang); o.start(t); o.stop(t + .18);
+    const s1 = ac.createBufferSource(); s1.buffer = n.buf; const fl = ac.createBiquadFilter(); fl.type = 'bandpass'; fl.frequency.value = f * 2.2 + 600; fl.Q.value = .7;
+    const g = ac.createGain(); g.gain.setValueAtTime(v * .8, t); g.gain.exponentialRampToValueAtTime(.001, t + dur + .04); s1.connect(fl); fl.connect(g); g.connect(n.bang); s1.start(t, Math.random()); s1.stop(t + dur + .06);
+    if (vol > .3) for (let k = 1; k <= 2; k++) { const tk = t + .045 * k + Math.random() * .03; const s2 = ac.createBufferSource(); s2.buffer = n.buf; const f2 = ac.createBiquadFilter(); f2.type = 'bandpass'; f2.frequency.value = 900 + Math.random() * 900; f2.Q.value = 1.4; const g2 = ac.createGain(); g2.gain.setValueAtTime(v * .35 / k, tk); g2.gain.exponentialRampToValueAtTime(.001, tk + .05); s2.connect(f2); f2.connect(g2); g2.connect(n.bang); s2.start(tk, Math.random()); s2.stop(tk + .07); }
+  }
   let hornNodes = null;
   function horn(on) { const ac = sound.ac; if (!ac || !sound.on) return; if (on && !hornNodes) { const g = ac.createGain(); g.gain.value = .12; g.connect(sound.n.comp); hornNodes = [415, 520].map((f) => { const o = ac.createOscillator(); o.type = 'square'; o.frequency.value = f; o.connect(g); o.start(); return o; }); hornNodes.g = g; } else if (!on && hornNodes) { hornNodes.forEach((o) => o.stop()); hornNodes.g.disconnect(); hornNodes = null; } }
   function soundTick(thr) {
@@ -101,6 +114,7 @@ export function makeDrive(ctx, estate) {
     ctx.onDrive(true); body.classList.add('driving'); hud.hidden = false; enterBtn.hidden = true; camLabel();
     cycleCam(); cycleCam(); cycleCam(); // re-apply glass visibility for the saved view
     camPos.set(st.x + Math.sin(st.h) * 2, 3.2, st.z + Math.cos(st.h) * 2);
+    loadSound(); sndLabel(); if (!sound.on && sound.ac) sound.ac.suspend();
     if (sound.on) { const ac = audio(); if (ac) { ac.resume(); setTimeout(() => pop(.35, 300, .25), 50); } }
     if (info.mats.tail) info.mats.tail.material = info.mats.tail.material; // lights stay on
     toast(`You're in the ${info.model.name}. ${TOUCH ? 'Use the pedals and arrows on screen.' : 'W to go, S to brake, A and D to steer, Space to drift, C for the cockpit, F to get out.'}`);
@@ -172,7 +186,7 @@ export function makeDrive(ctx, estate) {
     // gears and revs
     const gTop = (g) => GEARS[g] * M.top / 97;
     if (v < -.5) { st.gear = -1; } else if (st.gear < 1) st.gear = 1;
-    if (st.gear >= 1) { st.rpm = 1000 + Math.min(1.05, av / gTop(st.gear)) * 7600; if (st.rpm > 8300 && st.gear < 7 && st.shift <= 0) { st.gear++; st.shift = .14; pop(.35, 700, .07); flame(.22, 1); } else if (st.rpm < 4200 && st.gear > 1) st.gear--; }
+    if (st.gear >= 1) { st.rpm = 1000 + Math.min(1.05, av / gTop(st.gear)) * 7600; if (st.rpm > 8300 && st.gear < 7 && st.shift <= 0) { st.gear++; st.shift = .14; pop(.8, 700, .09); flame(.22, 1); } else if (st.rpm < 4200 && st.gear > 1) st.gear--; }
     else st.rpm = 1000 + Math.min(1, av / 12) * 4000;
     if (!thr && st.gear >= 1) st.rpm = Math.max(st.rpm, 950);
     if (av < .3 && thr) st.rpm = Math.min(8000, st.rpm + 4000 * dt);
@@ -230,9 +244,9 @@ export function makeDrive(ctx, estate) {
   }
   function flame(dur, pow) { FL.t = Math.max(FL.t, dur); FL.pow = Math.max(FL.pow, pow); }
   function flameTick(dt, thr) {
-    if (FL.lastThr && !thr && st.rpm > 5200) { FL.crackle = 1.2; flame(.18, 1); pop(.4, 500, .09); }
+    if (FL.lastThr && !thr && st.rpm > 5200) { FL.crackle = 1.4; flame(.18, 1); pop(.75, 500, .1); }
     FL.lastThr = thr;
-    if (FL.crackle > 0) { FL.crackle -= dt; if (!thr && Math.random() < dt * 9) { flame(.06 + Math.random() * .08, .5 + Math.random() * .5); pop(.12 + Math.random() * .25, 350 + Math.random() * 500, .05); } if (thr) FL.crackle = 0; }
+    if (FL.crackle > 0) { FL.crackle -= dt; if (!thr && Math.random() < dt * 9) { flame(.06 + Math.random() * .08, .5 + Math.random() * .5); pop(.3 + Math.random() * .4, 350 + Math.random() * 500, .06); } if (thr) FL.crackle = 0; }
     const parts = flameParts(car); FL.t -= dt; const on = FL.t > 0, k = on ? FL.pow * (.7 + Math.random() * .5) : 0;
     parts.forEach((m) => { m.visible = on; if (on) m.scale.set(.8 + k * .5, .6 + k * (1 + Math.random() * .6), 1); });
     parts.glow.material.opacity = on ? .4 * k : 0;
