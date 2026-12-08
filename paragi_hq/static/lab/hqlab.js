@@ -70,6 +70,7 @@
     var links = (p.links || []).map(function (l) { return '<a class="ho-btn" href="' + esc(l.url) + '" target="_blank" rel="noopener">' + esc(l.label) + ' ›</a>'; }).join('');
     return (p.now ? '<p class="ho-say">' + esc(p.now) + '</p>' : '') +
       facts([{ k: 'Status', v: stl(p.status), t: (ST[p.status] || ST.idle)[1] }, { k: 'Claude threads', v: String(th.length) }, { k: 'Next step', v: p.next, t: 'wide' }, { k: 'Waiting on', v: p.wait, t: 'wide needs' }, { k: 'Best result', v: p.best, t: 'wide' }]) +
+      ghHTML(p) +
       (th.length ? '<ul class="ho-list">' + th.slice(0, 12).map(function (k) { return '<li><i data-k="' + esc(k.status) + '"></i>' + (k.url ? '<a href="' + esc(k.url) + '" target="_blank" rel="noopener">' + esc(k.name) + '</a>' : '<span>' + esc(k.name) + '</span>') + '<em>' + esc(k.status) + '</em></li>'; }).join('') + '</ul>' : '') +
       (other.length ? '<p class="ho-note">' + other.length + ' more: ' + esc(other.slice(0, 4).map(function (k) { return k.name; }).join(', ')) + (other.length > 4 ? '…' : '') + '</p>' : '') +
       '<div class="ho-acts">' + (p.claude ? '<a class="ho-btn gd" href="' + esc(p.claude) + '" target="_blank" rel="noopener">Open Claude project ›</a>' : '') + links + '</div>' +
@@ -147,7 +148,16 @@
     else if (k === 'pause') { paused = !paused; b.textContent = paused ? '▶ Play' : '❚❚ Pause'; }
     else if (k === 'tune') tunePanel();
     else if (k === 'city' && G) { var on = !G.city; G.setCity(on); cityBtn(on); try { localStorage.setItem('hq_city', on ? '1' : '0'); } catch (e) {} tx('City mode', on ? 'Skyscrapers, rooftop offices and sky traffic' : 'Classic map'); }
+    else if (k === 'money') moneyPanel();
+    else if (k === 'code') codePanel();
+    else if (k === 'menu') { toggleMenu(); return; }
+    if (b.closest('#ho-menu')) toggleMenu(false);
   });
+  function toggleMenu(on) {
+    var m = $('ho-menu'), btn = document.querySelector('[data-ho=menu]'); if (!m) return;
+    on = on == null ? m.hidden : on; m.hidden = !on; if (btn) btn.setAttribute('aria-expanded', String(on));
+  }
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') toggleMenu(false); });
   function cityBtn(on) { var b = document.querySelector('[data-ho=city]'); if (b) { b.textContent = on ? '◆ City: on' : '◇ City: off'; b.setAttribute('aria-pressed', on); } }
   function tunePanel() {
     var ex = panels.find(function (P) { return P.key === 'tune'; }); if (ex) { closePanel(ex); return; }
@@ -159,6 +169,84 @@
     cols.l.insertBefore(el, cols.l.firstChild);
     var P = { key: 'tune', el: el, node: null, side: 'l' }; panels.push(P);
     el.querySelector('.ho-x').addEventListener('click', function () { closePanel(P); });
+  }
+
+  // ---------- side panels that aren't map nodes (money, code), shared shell
+  function sidePanel(key, icon, title, side) {
+    var ex = panels.find(function (P) { return P.key === key; }); if (ex) { closePanel(ex); return null; }
+    if (innerWidth <= 860) panels.slice().forEach(function (P) { closePanel(P, true); });
+    var el = document.createElement('section'); el.className = 'ho-panel ho-wide-panel';
+    el.innerHTML = '<div class="ho-ph"><i>' + esc(icon) + '</i><h3>' + esc(title) + '</h3><button type="button" class="ho-x" aria-label="Close">✕</button></div><div class="ho-pb"><p class="ho-note">Loading…</p></div>';
+    cols[side].insertBefore(el, cols[side].firstChild);
+    var P = { key: key, el: el, node: null, side: side }; panels.push(P);
+    el.querySelector('.ho-x').addEventListener('click', function () { closePanel(P); });
+    return P;
+  }
+  function fetchJSON(url) { return fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } }).then(function (r) { if (r.status === 401) { location.href = location.pathname; throw 401; } if (!r.ok) throw r.status; return r.json(); }); }
+  function ago(iso) { var t = Date.parse(iso); if (!t) return ''; var m = Math.round((Date.now() - t) / 60000); return m < 2 ? 'just now' : m < 90 ? m + ' min ago' : m < 36 * 60 ? Math.round(m / 60) + ' h ago' : Math.round(m / 1440) + ' days ago'; }
+  function money(v, cur) { if (v == null) return '—'; var sym = { GBP: '£', USD: '$', EUR: '€' }[cur] || ''; var a = Math.abs(v); return (v < 0 ? '−' : '') + sym + a.toLocaleString('en-GB', { maximumFractionDigits: a >= 100 ? 0 : 2 }); }
+  function pct(q) { return q.change_pct == null ? '<em class="flat">—</em>' : '<em class="' + (q.change_pct >= 0 ? 'up' : 'down') + '">' + (q.change_pct >= 0 ? '▲ +' : '▼ ') + q.change_pct.toFixed(2) + '%</em>'; }
+  function qprice(q) { var v = q.price, d = v >= 1000 ? 0 : v >= 10 ? 2 : 4; return (q.currency === 'USD' && q.sym.indexOf('GBP') !== 0 ? '$' : '') + v.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+  var STL = { live: 'Live', stale: 'Stale', missing: 'Not connected', error: 'Error', demo: 'Sample data' };
+
+  function moneyPanel() {
+    var P = sidePanel('money', '£', 'Money in and out', 'l'); if (!P) return;
+    var api = body.dataset.summary, deck = body.dataset.money, pb = P.el.querySelector('.ho-pb');
+    if (!api) { pb.innerHTML = '<p class="ho-note">The money deck isn\'t installed on this server.</p>'; return; }
+    Promise.all([fetchJSON(api), body.dataset.markets ? fetchJSON(body.dataset.markets).catch(function () { return null; }) : null]).then(function (r) {
+      var j = r[0], mk = r[1], cur0 = (j.businesses && j.businesses[0] && j.businesses[0].currency) || 'GBP', bs = j.businesses || [], t = j.totals || {}, tw = t.this_week || {}, lw = t.last_week || {};
+      var live = bs.filter(function (b) { return b.status === 'live' || b.status === 'demo'; }).length;
+      var h = (j.demo ? '<p class="ho-flag">SAMPLE DATA · not real Paragi numbers</p>' : '') +
+        facts([{ k: 'Money in this week', v: money(tw.money_in, cur0), s: lw.money_in != null ? 'last week ' + money(lw.money_in, cur0) : '' },
+               { k: 'Money out this week', v: money(tw.money_out, cur0), s: lw.money_out != null ? 'last week ' + money(lw.money_out, cur0) : '' },
+               { k: 'Net this week', v: money(tw.net, cur0), t: tw.net == null ? '' : tw.net >= 0 ? 'run' : 'needs' },
+               { k: 'Businesses reporting', v: live + ' of ' + bs.length, t: live < bs.length ? 'build' : 'run' }]) +
+        '<ul class="ho-list ho-money">' + bs.map(function (b) {
+          var w = b.this_week || {}; return '<li><i data-st="' + (b.status === 'live' || b.status === 'demo' ? 'run' : b.status === 'stale' ? 'build' : b.status === 'error' ? 'needs' : 'idle') + '"></i><span>' + esc(b.name) + '<small>' + esc(STL[b.status] || b.status) + (b.reason ? ' · ' + esc(b.reason) : b.as_of ? ' · ' + esc(ago(b.as_of)) : '') + '</small></span><b>' + esc(money(w.net, b.currency)) + '</b></li>';
+        }).join('') + '</ul>';
+      var needs = [].concat.apply([], bs.map(function (b) { return (b.needs_owner || []).map(function (n) { return [b.name, n]; }); }));
+      if (needs.length) h += '<p class="ho-sub">Needs you</p><ul class="ho-list">' + needs.slice(0, 6).map(function (n) { return '<li><i data-st="needs"></i><span>' + esc(n[1]) + '<small>' + esc(n[0]) + '</small></span></li>'; }).join('') + '</ul>';
+      if (mk && mk.quotes && mk.quotes.length) h += '<p class="ho-sub">Markets <small>live · display only</small></p><ul class="ho-list ho-mk">' + mk.quotes.filter(function (q) { return q.sym !== 'PAXG'; }).map(function (q) { return '<li><span>' + esc(q.label) + '<small>' + esc(q.source) + ' · ' + esc(ago(q.as_of)) + (q.stale ? ' · STALE' : '') + '</small></span><b>' + esc(qprice(q)) + '</b>' + pct(q) + '</li>'; }).join('') + '</ul>';
+      else if (mk) h += '<p class="ho-note">Live prices are unavailable right now.</p>';
+      h += '<div class="ho-acts">' + (deck ? '<a class="ho-btn gd" href="' + esc(deck) + '">Open the full money deck ›</a>' : '') + '</div>' +
+        '<p class="ho-note">Read-only. Each business reports through its own feed; anything missing shows as missing. Not financial advice.</p>';
+      pb.innerHTML = h; paint(P.el);
+      tx('Money', live + ' of ' + bs.length + ' businesses reporting · net this week ' + money(tw.net, cur0));
+    }).catch(function () { pb.innerHTML = '<p class="ho-note">Couldn\'t load the money numbers.</p>'; });
+  }
+
+  // ---------- live GitHub (read-only, cached on the server)
+  var GH = null, ghWait = null;
+  function loadGH() {
+    if (ghWait || !body.dataset.gh || body.dataset.demo) return ghWait || Promise.resolve(null);
+    ghWait = fetchJSON(body.dataset.gh).then(function (j) { GH = j; return j; }).catch(function () { GH = { ok: false, repos: [], error: 'GitHub unreachable' }; return GH; });
+    return ghWait;
+  }
+  function ghRepos(p) { return GH && GH.repos ? GH.repos.filter(function (r) { return r.project === p.id; }) : []; }
+  function ghHTML(p) {
+    var rs = ghRepos(p); if (!rs.length) return '';
+    return '<p class="ho-sub">Live on GitHub</p><ul class="ho-list ho-gh">' + rs.map(function (r) {
+      var c = (r.commits || [])[0];
+      return '<li><i data-k="' + (r.pulls && r.pulls.length ? 'open' : 'run') + '"></i><span><a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.name) + '</a><small>' + (c ? 'Last commit ' + esc(ago(c.at)) + ': ' + esc(short(c.message, 60)) : 'No recent commits') + '</small></span><em>' + (r.pulls || []).length + ' open PR' + ((r.pulls || []).length === 1 ? '' : 's') + '</em></li>' +
+        (r.pulls || []).slice(0, 4).map(function (pr) { return '<li class="ho-pr"><i data-k="review"></i><span><a href="' + esc(pr.url) + '" target="_blank" rel="noopener">#' + pr.number + ' ' + esc(short(pr.title, 70)) + '</a><small>' + (pr.draft ? 'Draft · ' : '') + 'updated ' + esc(ago(pr.updated_at)) + '</small></span></li>'; }).join('');
+    }).join('') + '</ul>';
+  }
+  function codePanel() {
+    var P = sidePanel('code', '⎇', 'Code on GitHub', 'r'); if (!P) return;
+    var pb = P.el.querySelector('.ho-pb');
+    if (body.dataset.demo) { pb.innerHTML = '<p class="ho-note">Hidden in demo mode.</p>'; return; }
+    loadGH().then(function (j) {
+      if (!j || !j.repos || !j.repos.length) { pb.innerHTML = '<p class="ho-flag">' + esc((j && j.error) || 'No GitHub data') + '</p><p class="ho-note">Check GITHUB_TOKEN in the host settings (read-only, fine-grained).</p>'; return; }
+      var prs = j.repos.reduce(function (n, r) { return n + (r.pulls || []).length; }, 0);
+      var h = (j.stale ? '<p class="ho-flag">' + esc(j.error || 'Showing an older copy') + '</p>' : '') +
+        facts([{ k: 'Repos', v: String(j.repos.length) }, { k: 'Open PRs', v: String(prs), t: prs ? 'build' : '' }, { k: 'Updated', v: ago(j.fetched_at) || '—' }]) +
+        '<ul class="ho-list ho-gh">' + j.repos.slice(0, 14).map(function (r) {
+          var c = (r.commits || [])[0], proj = r.project && D && D.projects.find(function (x) { return x.id === r.project; });
+          return '<li><i data-k="' + (r.pulls && r.pulls.length ? 'open' : 'run') + '"></i><span><a href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.name) + '</a>' + (r.private ? ' <small class="ho-tag">private</small>' : '') + '<small>' + (proj ? 'Map: ' + esc(proj.name) + ' · ' : '') + (c ? esc(ago(c.at)) + ': ' + esc(short(c.message, 56)) : 'pushed ' + esc(ago(r.pushed_at))) + '</small></span><em>' + (r.pulls || []).length + ' PR</em></li>';
+        }).join('') + '</ul><p class="ho-note">Read-only, refreshed every 5 minutes on the server.</p>';
+      pb.innerHTML = h; paint(P.el);
+      tx('Code', j.repos.length + ' repos · ' + prs + ' open pull requests');
+    });
   }
   $('ho-ask').addEventListener('submit', function (e) { e.preventDefault(); find($('ho-q').value); });
 
@@ -179,8 +267,12 @@
   getJSON(api).then(function (j) {
     D = j;
     var st = $('ho-st'), age = j.age_hours;
-    $('ho-state').textContent = j.stale ? 'SNAPSHOT ' + Math.round((age || 0) / 24) + 'D OLD' : 'LIVE';
-    st.classList.toggle('stale', !!j.stale);
+    var days = Math.round((age || 0) / 24);
+    $('ho-state').textContent = j.stale ? 'DATA ' + days + (days === 1 ? ' DAY' : ' DAYS') + ' OLD' : 'LIVE';
+    st.classList.toggle('stale', !!j.stale); st.classList.toggle('old', !!j.stale && days >= 7);
+    st.title = 'Project map snapshot: ' + new Date(j.snapshot).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (j.stale ? '. Older than 48 hours, so it may be out of date.' : '') + (j.source_error ? ' ' + j.source_error : '');
+    if (j.source_error) st.classList.add('stale');
+    loadGH();
     mk();
     var need = D.projects.filter(function (p) { return p.status === 'needs'; }).length;
     tx('Paragi HQ', need + ' projects need you · ' + D.projects.length + ' projects · ' + D.districts.length + ' districts. Scroll in to unfold the map.');

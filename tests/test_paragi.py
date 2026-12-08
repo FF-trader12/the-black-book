@@ -278,3 +278,26 @@ def test_hq_login_failure_and_lockout_redirect(monkeypatch):
 
 def test_login_lands_on_overview_without_hq(client):
     assert login(client).headers["Location"].endswith("/")
+
+
+def test_spoofed_forwarded_for_does_not_lift_lockout(client):
+    # Render appends the real address on the right; a visitor can only control the left-most value.
+    for i in range(5):
+        tok = csrf(client)
+        client.post("/login", data={"username": "boss", "password": "wrong", "csrf": tok},
+                    headers={"X-Forwarded-For": f"10.0.0.{i}, 203.0.113.7"})
+    tok = csrf(client)
+    r = client.post("/login", data={"username": "boss", "password": "correct horse", "csrf": tok},
+                    headers={"X-Forwarded-For": "1.2.3.4, 203.0.113.7"})
+    assert r.status_code == 401 and "Too many tries" in r.get_data(as_text=True)
+
+
+def test_lockout_is_shared_between_workers(monkeypatch):
+    monkeypatch.setenv("ADMIN_USERNAME", "boss")
+    monkeypatch.setenv("ADMIN_PASSWORD", "correct horse")
+    worker_a = create_app({"TESTING": True, "SESSION_COOKIE_SECURE": False}).test_client()
+    worker_b = create_app({"TESTING": True, "SESSION_COOKIE_SECURE": False}).test_client()
+    for c in (worker_a, worker_b, worker_a, worker_b, worker_a):
+        login(c, pw="wrong")
+    r = login(worker_b)
+    assert r.status_code == 401 and "Too many tries" in r.get_data(as_text=True)

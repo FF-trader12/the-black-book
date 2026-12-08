@@ -110,15 +110,29 @@ button.kpi:hover { background: var(--panel-2); }
 .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border: 1px solid var(--line-2); border-radius: 999px; font-size: 12px; color: var(--ink-2); background: var(--panel); }
 
 /* ---------- Layout grid ---------- */
-.grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "needs" "ledger" "wl" "links"; }
-.ledger { grid-area: ledger; } .needs { grid-area: needs; } .wl { grid-area: wl; } .links { grid-area: links; }
+.grid { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr); grid-template-areas: "needs" "ledger" "wl" "markets" "links"; }
+.grid:not(:has(.markets)) { grid-template-areas: "needs" "ledger" "wl" "links"; }
+.ledger { grid-area: ledger; } .needs { grid-area: needs; } .wl { grid-area: wl; } .links { grid-area: links; } .markets { grid-area: markets; }
 @media (min-width: 1100px) {
-  .grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-areas: "ledger needs" "ledger wl" "links links"; }
+  .grid { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); grid-template-areas: "ledger needs" "ledger wl" "markets links"; }
+  .grid:not(:has(.markets)) { grid-template-areas: "ledger needs" "ledger wl" "links links"; }
 }
 @media (min-width: 2200px) {
-  body { font-size: 15px; }
-  .grid { grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "ledger needs wl" "ledger links links"; grid-template-rows: auto 1fr; }
+  body { font-size: 17px; }
+  .grid { grid-template-columns: minmax(0, 2.2fr) minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "ledger needs wl" "ledger markets links"; grid-template-rows: auto 1fr; }
+  .grid:not(:has(.markets)) { grid-template-areas: "ledger needs wl" "ledger links links"; }
 }
+
+/* ---------- Markets (live prices, display only) ---------- */
+.mk-list { list-style: none; margin: 0; padding: 4px 0; }
+.mk-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 12px; align-items: baseline; padding: 8px 18px; border-bottom: 1px solid var(--line); }
+.mk-list li:last-child { border-bottom: 0; }
+.mk-list b { font-weight: 500; } .mk-list small { display: block; color: var(--ink-3); font-size: 11px; }
+.mk-list .px { font-variant-numeric: tabular-nums; }
+.mk-list .chg { font-variant-numeric: tabular-nums; font-size: 12px; min-width: 70px; text-align: right; color: var(--ink-3); }
+.mk-list .chg.up { color: var(--up); } .mk-list .chg.down { color: var(--down); }
+.mk-list .tag { color: var(--warn); font-size: 11px; margin-left: 6px; }
+.mk-note { margin: 0; padding: 10px 18px 14px; color: var(--ink-3); font-size: 11.5px; }
 
 /* ---------- Business table ---------- */
 .table-wrap { overflow-x: auto; }
@@ -200,7 +214,7 @@ table.biz { width: 100%; border-collapse: collapse; }
 /* ---------- Phone ---------- */
 @media (max-width: 720px) {
   .topbar { gap: 14px; }
-  .nav, .clock, #updated { display: none; }
+  .clock, #updated, .brand-word { display: none; } .nav-item { padding: 0 7px; font-size: 12.5px; white-space: nowrap; } .topbar { gap: 8px; }
   .page { padding-top: 20px; }
   h1 { font-size: 22px; }
   .kpi { padding: 14px 16px; }

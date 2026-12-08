@@ -17,7 +17,12 @@ from pathlib import Path
 
 from flask import Blueprint, current_app, jsonify, redirect, render_template, request, session, url_for
 
-from . import brain, github_live
+import threading
+import time
+
+import requests
+
+from . import brain, github_live, markets
 
 HERE = Path(__file__).resolve().parent
 bp = Blueprint("hq", __name__, url_prefix="/hq", template_folder="templates",
@@ -46,11 +51,58 @@ def admin_required(api=False):
     return deco
 
 
-def load_snapshot():
-    """The project map. HQ_MAP_JSON lets a scheduled refresh drop in a newer file without a deploy."""
+MAP_URL_TTL = 600
+_map_cache = {"at": 0.0, "data": None, "url": None}
+_map_lock = threading.Lock()
+
+
+def _bundled_snapshot():
     path = Path(os.getenv("HQ_MAP_JSON") or HERE / "data" / "map.json")
     with open(path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def _fetch_map(url):
+    headers = {"User-Agent": "paragi-hq", "Accept": "application/json"}
+    token = (os.getenv("HQ_GITHUB_TOKEN") or os.getenv("GITHUB_TOKEN") or "").strip()
+    host = url.split("/")[2] if url.count("/") >= 2 else ""
+    if token and host in ("api.github.com", "raw.githubusercontent.com"):
+        headers["Authorization"] = f"Bearer {token}"  # read-only token, server-side only
+        if host == "api.github.com":
+            headers["Accept"] = "application/vnd.github.raw+json"
+    r = requests.get(url, headers=headers, timeout=8)
+    r.raise_for_status()
+    data = r.json()
+    if not isinstance(data, dict) or not isinstance(data.get("projects"), list) or not data.get("snapshot"):
+        raise ValueError("not a Paragi HQ map")
+    return data
+
+
+def load_snapshot(now=None):
+    """The project map.
+
+    HQ_MAP_URL (https, e.g. a GitHub contents URL on a data branch) lets a scheduled refresh publish a newer map without
+    a deploy; it is re-read every 10 minutes. If it fails, the last good copy or the bundled map.json is used, and the
+    reply says so. HQ_MAP_JSON points at a local file instead.
+    """
+    url = (os.getenv("HQ_MAP_URL") or "").strip()
+    if not url.startswith("https://"):
+        return _bundled_snapshot()
+    now = now or time.time()
+    with _map_lock:
+        if _map_cache["data"] is not None and _map_cache["url"] == url and now - _map_cache["at"] < MAP_URL_TTL:
+            return json.loads(json.dumps(_map_cache["data"]))
+    try:
+        data = _fetch_map(url)
+    except (requests.RequestException, ValueError) as e:
+        with _map_lock:
+            good = _map_cache["data"] if _map_cache["url"] == url else None
+        data = json.loads(json.dumps(good)) if good else _bundled_snapshot()
+        data["source_error"] = f"Couldn't read the live map ({type(e).__name__}); showing the {'last good' if good else 'built-in'} copy."
+        return data
+    with _map_lock:
+        _map_cache.update(at=now, data=data, url=url)
+    return json.loads(json.dumps(data))
 
 
 _MONEY = re.compile(r"[−\-+]?(?:£|\$|€)\s?\d[\d,]*(?:\.\d+)?(?:k|m)?|[−\-+]?\d[\d,]*(?:\.\d+)?\s?(?:%|SOL\b)|\bPF\s?\d[\d,]*(?:\.\d+)?", re.I)
@@ -112,11 +164,13 @@ def page():
         has_login = "login" in current_app.view_functions
         return render_template("hq_gate.html", has_login=has_login, standby=bool(request.args.get("standby")),
                                error=LOGIN_ERRORS.get(request.args.get("err", ""))), 200
+    vf = current_app.view_functions
+    links = {"summary": url_for("api_summary") if "api_summary" in vf else "", "money": url_for("money") if "money" in vf else ""}
     if request.args.get("view") == "palace":
-        return render_template("hq_palace.html", demo=demo_on())
+        return render_template("hq_palace.html", demo=demo_on(), links=links)
     if request.args.get("classic"):
         return render_template("hq.html", locked=False, demo=demo_on())
-    return render_template("hq_lab.html", demo=demo_on())
+    return render_template("hq_lab.html", demo=demo_on(), links=links)
 
 
 @bp.route("/api/map")
@@ -133,6 +187,13 @@ def api_map():
 @admin_required(api=True)
 def api_github():
     return jsonify(github_live.snapshot())
+
+
+@bp.route("/api/markets")
+@admin_required(api=True)
+def api_markets():
+    """Live prices (free, keyless sources). ?charts=1 adds candles for the Trading Den wall."""
+    return jsonify(markets.snapshot(charts=request.args.get("charts") == "1"))
 
 
 @bp.route("/api/ask", methods=["POST"])

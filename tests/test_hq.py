@@ -254,3 +254,122 @@ def test_palace_walkthrough_is_admin_only_and_self_hosted(app):
     for f in ("palace.js", "palace.css"):
         txt = (ROOT / "paragi_hq/static/palace" / f).read_text()
         assert "googleapis" not in txt and "cdn." not in txt and "unpkg" not in txt, f
+
+
+# ---------------------------------------------------------------- live markets (free, keyless, read-only)
+from paragi_hq import markets  # noqa: E402
+
+KRAKEN_TICKER = {"error": [], "result": {
+    "XXBTZUSD": {"c": ["97000.5", "0.1"], "o": "95000.0"}, "XETHZUSD": {"c": ["3500.0", "1"], "o": "3600.0"},
+    "SOLUSD": {"c": ["210.25", "3"], "o": "200.0"}, "PAXGUSD": {"c": ["3755.0", "1"], "o": "3750.0"}}}
+FX = {"amount": 1.0, "base": "GBP", "start_date": "2026-11-27", "end_date": "2026-12-07",
+      "rates": {"2026-12-04": {"EUR": 1.19, "USD": 1.29}, "2026-12-07": {"EUR": 1.1952, "USD": 1.2986}}}
+
+
+def fake_get(url, params=None):
+    if url.endswith("/Ticker"):
+        return KRAKEN_TICKER
+    if url.endswith("/OHLC"):
+        key = {"XBTUSD": "XXBTZUSD", "ETHUSD": "XETHZUSD"}.get(params["pair"], params["pair"])
+        return {"error": [], "result": {key: [[1765000000 + i * 3600, "1", "2", "0.5", str(1 + i / 10), "1", "1", 1] for i in range(80)], "last": 1}}
+    if "gold-api" in url:
+        return {"price": 3760.33 if url.endswith("XAU") else 47.1, "updatedAt": "2026-12-07T13:23:20Z"}
+    if "frankfurter" in url:
+        return FX
+    raise AssertionError(url)
+
+
+@pytest.fixture
+def fake_markets(monkeypatch):
+    markets.clear_cache()
+    monkeypatch.setattr(markets, "_get", fake_get)
+    yield
+    markets.clear_cache()
+
+
+def test_markets_needs_login(client):
+    assert client.get("/hq/api/markets").status_code == 401
+
+
+def test_markets_quotes_are_real_and_sourced(admin, fake_markets):
+    j = admin.get("/hq/api/markets").get_json()
+    q = {x["sym"]: x for x in j["quotes"]}
+    assert q["BTC"]["price"] == 97000.5 and q["BTC"]["change_pct"] == round((97000.5 - 95000) / 95000 * 100, 2)
+    assert q["BTC"]["source"] == "Kraken" and q["XAU"]["source"] == "gold-api.com"
+    assert q["XAU"]["change_pct"] is None  # gold-api gives no daily change, so none is invented
+    assert q["GBPUSD"]["price"] == 1.2986 and q["GBPUSD"]["change_pct"] == round((1.2986 - 1.29) / 1.29 * 100, 2)
+    assert "charts" not in j and "Not financial advice" in j["note"]
+
+
+def test_markets_charts_have_real_candles(admin, fake_markets):
+    j = admin.get("/hq/api/markets?charts=1").get_json()
+    btc4h = next(c for c in j["charts"] if c["sym"] == "BTC" and c["label"] == "4H")
+    assert len(btc4h["candles"]) == markets.MAX_CANDLES and btc4h["candles"][-1][4] == 1 + 79 / 10
+
+
+def test_markets_failure_is_marked_not_guessed(admin, monkeypatch, fake_markets):
+    admin.get("/hq/api/markets")  # one good fetch
+    def broken(url, params=None):
+        if "kraken" in url:
+            raise requests.ConnectionError("down")
+        return fake_get(url, params)
+    monkeypatch.setattr(markets, "_get", broken)
+    markets._cache["quotes_at"] = 0.0  # force a refresh
+    j = admin.get("/hq/api/markets").get_json()
+    btc = next(x for x in j["quotes"] if x["sym"] == "BTC")
+    assert btc["stale"] is True and "Kraken" in j["errors"]
+
+
+def test_markets_nothing_when_all_sources_fail(admin, monkeypatch):
+    markets.clear_cache()
+    def down(url, params=None):
+        raise requests.ConnectionError("down")
+    monkeypatch.setattr(markets, "_get", down)
+    j = admin.get("/hq/api/markets?charts=1").get_json()
+    assert j["ok"] is False and j["quotes"] == [] and j["charts"] == []
+    markets.clear_cache()
+
+
+# ---------------------------------------------------------------- live map from a URL, with a safe fallback
+def test_map_url_used_and_falls_back(admin, monkeypatch):
+    good = json.loads((ROOT / "paragi_hq/data/map.json").read_text())
+    good["snapshot"] = "2026-12-08T09:00:00Z"
+
+    class R:
+        def __init__(self, data): self.data = data
+        def raise_for_status(self): pass
+        def json(self): return self.data
+    calls = []
+    monkeypatch.setenv("HQ_MAP_URL", "https://example.com/map.json")
+    monkeypatch.setattr(paragi_hq.requests, "get", lambda url, **kw: calls.append(url) or R(good))
+    paragi_hq._map_cache.update(at=0.0, data=None, url=None)
+    j = admin.get("/hq/api/map").get_json()
+    assert j["snapshot"] == "2026-12-08T09:00:00Z" and calls == ["https://example.com/map.json"]
+
+    def boom(url, **kw):
+        raise requests.ConnectionError("down")
+    monkeypatch.setattr(paragi_hq.requests, "get", boom)
+    paragi_hq._map_cache["at"] = 0.0
+    j = admin.get("/hq/api/map").get_json()
+    assert j["snapshot"] == "2026-12-08T09:00:00Z" and "last good" in j["source_error"]
+    paragi_hq._map_cache.update(at=0.0, data=None, url=None)
+
+
+# ---------------------------------------------------------------- money deck opens from inside HQ
+def test_money_deck_from_hq(admin):
+    html = admin.get("/hq/").get_data(as_text=True)
+    assert 'data-money="/money"' in html and 'data-summary="/api/summary"' in html and 'data-ho="money"' in html
+    deck = admin.get("/money")
+    assert deck.status_code == 200 and "Command deck" in deck.get_data(as_text=True) and 'id="markets"' in deck.get_data(as_text=True)
+    assert admin.get("/").headers["Location"].endswith("/hq/")  # login still lands on HQ
+
+
+def test_money_deck_needs_login(client):
+    assert client.get("/money").status_code == 302
+
+
+def test_phone_menu_has_lock_and_sign_out(admin):
+    for path in ("/hq/", "/hq/?view=palace"):
+        html = admin.get(path).get_data(as_text=True)
+        menu = html.split('id="ho-menu"' if path == "/hq/" else 'id="pl-menu"')[1].split("</nav>")[0]
+        assert 'value="lock"' in menu and "Sign out" in menu

@@ -5,13 +5,14 @@ import hmac
 import logging
 import os
 import secrets
-import threading
-import time
 from datetime import timedelta
 from functools import wraps
 
 from flask import Flask, Response, abort, current_app, jsonify, redirect, render_template, request, session, url_for
+from werkzeug.middleware.proxy_fix import ProxyFix
 from werkzeug.security import check_password_hash
+
+from .lockout import Lockout
 
 from . import sources
 
@@ -45,23 +46,26 @@ def create_app(config=None):
     if config:
         app.config.update(config)
 
-    fails = {}
-    fails_lock = threading.Lock()
+    # Render's proxy appends the real visitor address to X-Forwarded-For. Only trust that many hops from the right:
+    # the left-most value is whatever the visitor typed, so it must never decide who gets locked out.
+    try:
+        hops = max(0, int(os.getenv("PARAGI_PROXY_HOPS", "1")))
+    except ValueError:
+        hops = 1
+    if hops:
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops)
+
+    # Failed logins are counted in one file shared by every gunicorn worker on the machine.
+    lockout = app.config.get("LOCKOUT") or Lockout(max_fails=MAX_FAILS, window=LOCKOUT_SECONDS)
 
     def client_ip():
-        # Render sits behind a proxy; the first X-Forwarded-For hop is the visitor.
-        fwd = request.headers.get("X-Forwarded-For", "")
-        return fwd.split(",")[0].strip() or request.remote_addr or "?"
+        return request.remote_addr or "?"
 
     def locked_out(ip):
-        with fails_lock:
-            recent = [t for t in fails.get(ip, []) if time.time() - t < LOCKOUT_SECONDS]
-            fails[ip] = recent
-            return len(recent) >= MAX_FAILS
+        return lockout.locked(ip)
 
     def record_fail(ip):
-        with fails_lock:
-            fails.setdefault(ip, []).append(time.time())
+        lockout.fail(ip)
 
     def login_configured():
         return bool(os.getenv("ADMIN_PASSWORD_HASH", "").strip() or os.getenv("ADMIN_PASSWORD", ""))
@@ -161,6 +165,13 @@ def create_app(config=None):
         # Owner (2 Dec 2026): once logged in it is only Paragi HQ.
         if has_hq():
             return redirect(url_for("hq.page"))
+        return render_template("dashboard.html", data=sources.summary(), version=VERSION)
+
+    @app.route("/money")
+    @require_login
+    def money():
+        # The money deck: money in and out per business, this week vs last. Opened from inside Paragi HQ
+        # (login still lands on HQ, owner 2 Dec 2026).
         return render_template("dashboard.html", data=sources.summary(), version=VERSION)
 
     @app.route("/api/summary")
