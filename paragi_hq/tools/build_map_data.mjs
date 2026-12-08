@@ -1,6 +1,9 @@
 // Builds paragi_hq/data/map.json from the Paragi Command Centre snapshot (owner's artifact, 28 Nov 2026).
 // To update: edit the tables below (or map.json directly) and re-run:  node paragi_hq/tools/build_map_data.mjs
+// The daily refresh (refresh_map.mjs) reuses buildMap() with fresh tables read from the Command Centre page; any table
+// the page doesn't carry (districts, Claude links, engines, planned agents) falls back to the ones below.
 import { writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 const U = 'https://claude.ai/artifact/';
 const SNAP = '2026-11-28T23:45:00Z';
 
@@ -98,32 +101,40 @@ const ENGINES = [
 ];
 const PLANNED = [['Results auditor', 'Checks FIBY desk and Betting results'], ['Site reviewer', 'Reviews Webly and fibytrades.com pages'], ['Copy checker', 'Checks Webly, Fiverr and Studio copy']];
 
+export const DEFAULTS = { P, FEEDS, LIVE, CAL, NUMS, LOG, IDEAS, SK, STUDIO_BASE, SDEPT, STUDIO, HQT, SCHED, ENGINES, PLANNED, SNAP, DISTRICTS };
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48);
-const projects = P.map(p => {
-  const kids = [];
-  const add = (kind, name, o = {}) => kids.push({ id: `${p.id}.${kind}.${slug(name)}.${kids.length}`, kind, name, ...o });
-  ENGINES.filter(e => e[0] === p.id).forEach(([, n, r, w]) => add('engine', n, { status: 'run', role: r, detail: w }));
-  SCHED.filter(s => s[0] === p.id).forEach(([, n, t, l]) => add('schedule', n, { status: 'sched', role: t, detail: l }));
-  if (p.id === 'studio') STUDIO.forEach(([d, t, st, at, id]) => add('thread', t, { status: st, role: 'Studio agent, ' + SDEPT[d], group: SDEPT[d], at, url: STUDIO_BASE + id }));
-  if (p.id === 'hq') HQT.forEach(([t, st, at]) => add('thread', t, { status: st, role: 'HQ agent thread', at }));
-  if (p.id === 'hq') IDEAS.forEach(([n, l, t, ask, link]) => add('idea', n, { status: l, role: 'Idea to review', detail: t, ask: ask || undefined, url: link ? link[1] : undefined, urlLabel: link ? link[0] : undefined }));
-  if (p.id === 'hq') PLANNED.forEach(([n, w]) => add('agent', n, { status: 'plan', role: 'Planned helper agent', detail: w }));
-  LOG.filter(l => l[1] === p.id).forEach(([at, , t]) => add('update', t, { status: 'log', role: 'Update', at }));
-  (SK[p.id] || []).forEach(s => add('skill', s, { status: 'skill', role: 'Claude skill', shared: Object.entries(SK).filter(([k, a]) => k !== p.id && a.includes(s)).map(([k]) => k) }));
-  p.links.forEach(([t, u]) => add('link', t, { status: 'link', role: 'Link', url: u }));
+export function buildMap(t = {}) {
+  const { P, FEEDS, LIVE, CAL, NUMS, LOG, IDEAS, SK, STUDIO_BASE, SDEPT, STUDIO, HQT, SCHED, ENGINES, PLANNED, SNAP } = { ...DEFAULTS, ...t };
+  const projects = P.map(p => {
+    const kids = [];
+    const add = (kind, name, o = {}) => kids.push({ id: `${p.id}.${kind}.${slug(name)}.${kids.length}`, kind, name, ...o });
+    ENGINES.filter(e => e[0] === p.id).forEach(([, n, r, w]) => add('engine', n, { status: 'run', role: r, detail: w }));
+    SCHED.filter(s => s[0] === p.id).forEach(([, n, t, l]) => add('schedule', n, { status: 'sched', role: t, detail: l }));
+    if (p.id === 'studio') STUDIO.forEach(([d, t, st, at, id]) => add('thread', t, { status: st, role: 'Studio agent, ' + SDEPT[d], group: SDEPT[d], at, url: STUDIO_BASE + id }));
+    if (p.id === 'hq') HQT.forEach(([t, st, at]) => add('thread', t, { status: st, role: 'HQ agent thread', at }));
+    if (p.id === 'hq') IDEAS.forEach(([n, l, t, ask, link]) => add('idea', n, { status: l, role: 'Idea to review', detail: t, ask: ask || undefined, url: link ? link[1] : undefined, urlLabel: link ? link[0] : undefined }));
+    if (p.id === 'hq') PLANNED.forEach(([n, w]) => add('agent', n, { status: 'plan', role: 'Planned helper agent', detail: w }));
+    LOG.filter(l => l[1] === p.id).forEach(([at, , t]) => add('update', t, { status: 'log', role: 'Update', at }));
+    (SK[p.id] || []).forEach(s => add('skill', s, { status: 'skill', role: 'Claude skill', shared: Object.entries(SK).filter(([k, a]) => k !== p.id && a.includes(s)).map(([k]) => k) }));
+    p.links.forEach(([t, u]) => add('link', t, { status: 'link', role: 'Link', url: u }));
   return {
-    id: p.id, name: p.n, district: p.d, big: !!p.big, status: p.st, now: p.line, best: p.best || null, next: p.next || null, wait: p.wait || null,
-    links: p.links.map(([t, u]) => ({ label: t, url: u })), claude: p.claude || null, source: p.src, live_agents: LIVE[p.id] || 0,
-    metrics: NUMS.filter(n => n[0] === p.id).map(([, l, v, tone, x]) => ({ label: l, value: v, tone, note: x })),
-    children: kids,
+      id: p.id, name: p.n, district: p.d, big: !!p.big, status: p.st, now: p.line, best: p.best || null, next: p.next || null, wait: p.wait || null,
+      links: p.links.map(([t, u]) => ({ label: t, url: u })), claude: p.claude || null, source: p.src, live_agents: LIVE[p.id] || 0,
+      metrics: NUMS.filter(n => n[0] === p.id).map(([, l, v, tone, x]) => ({ label: l, value: v, tone, note: x })),
+      children: kids,
+    };
+  });
+  return {
+    name: 'Paragi HQ', snapshot: SNAP,
+    source: "Paragi Command Centre snapshot (HQ records, Racing Desk daily runs, each project's status page, Paragi Studio HQ)",
+    note: 'Paper money and tests only. Nothing here is financial advice.',
+    districts: DISTRICTS, projects, feeds: FEEDS.map(([a, b, l]) => ({ from: a, to: b, label: l })),
+    calendar: CAL.map(([d, tm, w, x]) => ({ day: d, time: tm, what: w, note: x })),
   };
-});
-const out = {
-  name: 'Paragi HQ', snapshot: SNAP,
-  source: "Paragi Command Centre snapshot (HQ records, Racing Desk daily runs, each project's status page, Paragi Studio HQ)",
-  note: 'Paper money and tests only. Nothing here is financial advice.',
-  districts: DISTRICTS, projects, feeds: FEEDS.map(([a, b, l]) => ({ from: a, to: b, label: l })),
-  calendar: CAL.map(([d, t, w, x]) => ({ day: d, time: t, what: w, note: x })),
-};
-writeFileSync(new URL('../data/map.json', import.meta.url), JSON.stringify(out, null, 1) + '\n');
-console.log('projects', projects.length, 'children', projects.reduce((t, p) => t + p.children.length, 0));
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+  const out = buildMap();
+  writeFileSync(new URL('../data/map.json', import.meta.url), JSON.stringify(out, null, 1) + '\n');
+  console.log('projects', out.projects.length, 'children', out.projects.reduce((t, p) => t + p.children.length, 0));
+}

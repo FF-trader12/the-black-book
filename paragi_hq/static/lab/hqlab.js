@@ -262,11 +262,11 @@
   var api = body.dataset.api + (body.dataset.demo ? '?demo=1' : '');
   getJSON(api).then(function (j) {
     D = j;
-    var st = $('ho-st'), age = j.age_hours;
+    var st = $('ho-st'), age = j.age_hours, fr = j.freshness || {};
     var days = Math.round((age || 0) / 24);
-    $('ho-state').textContent = j.stale ? 'DATA ' + days + (days === 1 ? ' DAY' : ' DAYS') + ' OLD' : 'LIVE';
-    st.classList.toggle('stale', !!j.stale); st.classList.toggle('old', !!j.stale && days >= 7);
-    st.title = 'Project map snapshot: ' + new Date(j.snapshot).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + (j.stale ? '. Older than 48 hours, so it may be out of date.' : '') + (j.source_error ? ' ' + j.source_error : '');
+    $('ho-state').textContent = (innerWidth < 700 && fr.short) || fr.label || (j.stale ? 'DATA ' + days + (days === 1 ? ' DAY' : ' DAYS') + ' OLD' : 'LIVE');
+    st.classList.toggle('stale', !!j.stale); st.classList.toggle('old', fr.level === 'error' || fr.level === 'late' || (!!j.stale && days >= 7));
+    st.title = fr.detail || ('Project map snapshot: ' + new Date(j.snapshot).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }));
     if (j.source_error) st.classList.add('stale');
     loadGH();
     mk();

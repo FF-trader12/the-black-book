@@ -23,7 +23,7 @@ Money in and out, this week vs last, wins and losses, what needs the owner, and 
 | `PARAGI_STALE_HOURS` | Hours before data is marked stale (default 36) |
 | `PARAGI_DEMO` | `1` shows clearly labelled sample numbers, for previews only |
 | `PARAGI_PROXY_HOPS` | Proxies in front of the app that add `X-Forwarded-For` (default `1`, right for Render). The login lockout only trusts these hops |
-| `HQ_MAP_URL` | Optional `https://` URL of a newer HQ `map.json` (for example a GitHub contents URL on a data branch). Re-read every 10 minutes; falls back to the last good copy, then the built-in file |
+| `HQ_MAP_URL` | Turns on the daily HQ map refresh. Set it to `https://api.github.com/repos/FF-trader12/the-black-book/contents/map.json?ref=claude/hq-map-data` (see `paragi_hq/tools/REFRESH.md`). Re-read every 10 minutes; a broken or missing map falls back to the last good copy, then the built-in file, and HQ says so |
 | `HQ_MARKETS_OFF` | `1` turns off the live market prices |
 
 ## Feed format
@@ -72,8 +72,10 @@ then each project's Claude threads, skills, ideas, links and GitHub repos and PR
 money or a setting.
 
 - **Project data:** `paragi_hq/data/map.json`, built from the Paragi Command Centre snapshot by
-  `node paragi_hq/tools/build_map_data.mjs`. Set `HQ_MAP_JSON` to point at a newer file without a deploy. Older than 48
-  hours is flagged as stale on screen.
+  `node paragi_hq/tools/build_map_data.mjs`. A free daily Claude task refreshes it from the Command Centre with
+  `paragi_hq/tools/refresh_map.mjs` and publishes it to the `claude/hq-map-data` branch, read via `HQ_MAP_URL`
+  (runbook: `paragi_hq/tools/REFRESH.md`). HQ shows two clocks, when the refresh last worked and how old the Command
+  Centre is, and says plainly when the refresh is off, late or failing.
 - **Live GitHub (optional):** add `GITHUB_TOKEN` (or `HQ_GITHUB_TOKEN`): a fine-grained token with read-only Contents, Pull requests and Metadata on your repos, in Render to include private repos.
   Without it only public repos show. `HQ_GITHUB_OWNER` defaults to `FF-trader12`. Map repos to projects in
   `paragi_hq/github_live.py` (`REPO_PROJECT`).
