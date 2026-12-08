@@ -167,6 +167,13 @@ def create_app(config=None):
             return redirect(url_for("hq.page"))
         return render_template("dashboard.html", data=sources.summary(), version=VERSION)
 
+    @app.route("/money")
+    @require_login
+    def money():
+        # The money deck: money in and out per business, this week vs last. Opened from inside Paragi HQ
+        # (login still lands on HQ, owner 2 Dec 2026).
+        return render_template("dashboard.html", data=sources.summary(), version=VERSION)
+
     @app.route("/api/summary")
     @require_login
     def api_summary():

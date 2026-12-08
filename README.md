@@ -21,6 +21,9 @@ Money in and out, this week vs last, wins and losses, what needs the owner, and 
 | `<BIZ>_LINKS` | Optional quick links: `Label|https://…,Label 2|https://…` |
 | `PARAGI_STALE_HOURS` | Hours before data is marked stale (default 36) |
 | `PARAGI_DEMO` | `1` shows clearly labelled sample numbers, for previews only |
+| `PARAGI_PROXY_HOPS` | Proxies in front of the app that add `X-Forwarded-For` (default `1`, right for Render). The login lockout only trusts these hops |
+| `HQ_MAP_URL` | Optional `https://` URL of a newer HQ `map.json` (for example a GitHub contents URL on a data branch). Re-read every 10 minutes; falls back to the last good copy, then the built-in file |
+| `HQ_MARKETS_OFF` | `1` turns off the live market prices |
 
 ## Feed format
 
@@ -51,6 +54,14 @@ pytest -q
 ```
 
 The old *Black Book of Memes* bot this repo used to hold is in git history at commit `533ce51`.
+
+## Money deck
+
+Login lands on Paragi HQ. The money deck (money in and out per business, this week vs last, wins and losses, needs you, quick links and live market prices) opens from HQ's **£ Money** button, the Palace, or `/money`.
+
+## Live market prices
+
+`/hq/api/markets` (admin only) reads free, keyless sources on the server: Kraken (BTC, ETH, SOL, PAXG prices and candles), gold-api.com (gold and silver) and the European Central Bank via Frankfurter (GBP/USD, GBP/EUR). Every price carries its source and time. A failing source shows its last good copy marked stale, or nothing; prices are never made up. Display only, not financial advice. They feed the money deck, HQ's money panel and the Trading Den wall in the Palace.
 
 ## Paragi HQ (3D command map)
 

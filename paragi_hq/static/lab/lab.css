@@ -435,3 +435,48 @@ body.gate .ho-stage.pg-bg{height:auto!important;margin:0!important;position:fixe
 @media (prefers-reduced-motion:reduce){.warp{display:none}}
 body.diving #ho-stage{transition:filter 2.4s ease-in,transform 2.6s cubic-bezier(.6,0,1,1);filter:brightness(1.5) saturate(1.3) blur(1.5px);transform:scale(1.25)}
 .to-palace{transition:opacity 1.1s ease-in,background 1.2s ease}
+
+/* ===== Dec 2026: money, code, phone menu, clear stale chip, 34" scaling ===== */
+#ho-lab .ho-btn.gd{border-color:rgba(var(--hud-rgb),.55)!important;color:rgb(var(--hud-rgb))!important}
+#ho-lab .ho-btn.gd:hover{background:rgba(var(--hud-rgb),.12)!important}
+/* stale data chip: amber over 48 hours, red over a week, readable at a glance */
+#ho-lab .ho-top .ho-st.stale{color:#f3c76b;opacity:1;padding:5px 10px;border:1px solid rgba(243,199,107,.5);border-radius:999px;background:rgba(243,199,107,.08)}
+#ho-lab .ho-top .ho-st.stale i{background:#f3c76b;box-shadow:0 0 8px #f3c76b}
+#ho-lab .ho-top .ho-st.old{color:#ff9a8a;border-color:rgba(255,120,110,.55);background:rgba(255,110,100,.1)}
+#ho-lab .ho-top .ho-st.old i{background:#ff7a6e;box-shadow:0 0 8px #ff7a6e}
+/* panel extras */
+.ho-panel .ho-sub{margin:14px 0 6px;font:600 10px/1 var(--mono,ui-monospace,monospace);letter-spacing:.2em;text-transform:uppercase;color:rgba(var(--hud-rgb),.85)}
+.ho-panel .ho-sub small{letter-spacing:.1em;opacity:.6;margin-left:6px}
+.ho-panel .ho-flag{margin:0 0 10px;padding:7px 10px;border:1px solid rgba(243,199,107,.45);border-radius:8px;background:rgba(243,199,107,.08);color:#f3c76b;font:600 10.5px/1.4 var(--mono,ui-monospace,monospace);letter-spacing:.08em}
+.ho-panel .ho-list li small{display:block;font-size:11px;opacity:.6;margin-top:2px;line-height:1.35}
+.ho-panel .ho-list li span{flex:1;min-width:0}
+.ho-panel .ho-money li b,.ho-panel .ho-mk li b{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
+.ho-panel .ho-mk li em{min-width:72px;text-align:right;font-style:normal;font-variant-numeric:tabular-nums;font-size:11.5px}
+.ho-panel .ho-mk em.up{color:#8fe3c0}.ho-panel .ho-mk em.down{color:#ff8a8a}.ho-panel .ho-mk em.flat{opacity:.45}
+.ho-panel .ho-gh li.ho-pr{padding-left:18px;opacity:.9}
+.ho-panel .ho-tag{display:inline!important;border:1px solid rgba(var(--hud-rgb),.35);border-radius:4px;padding:0 4px;font-size:9px!important;letter-spacing:.1em;text-transform:uppercase}
+.ho-panel .ho-acts{margin-top:12px}
+/* menu: phones (and anywhere the top bar runs out of room) */
+.ho-menu-btn{display:none!important}
+#ho-menu{position:fixed;z-index:30;top:56px;right:12px;display:flex;flex-direction:column;gap:4px;min-width:220px;padding:8px;border:1px solid rgba(var(--hud-rgb),.3);border-radius:14px;background:rgba(4,9,15,.96);box-shadow:0 20px 60px rgba(0,0,0,.6);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+#ho-menu[hidden]{display:none}
+#ho-menu form{margin:0;display:contents}
+#ho-menu a,#ho-menu button{all:unset;cursor:pointer;display:block;padding:12px 14px;border-radius:9px;font:500 12px/1 var(--mono,ui-monospace,monospace);letter-spacing:.12em;text-transform:uppercase;color:#e6f0fa}
+#ho-menu a:hover,#ho-menu button:hover,#ho-menu a:focus-visible,#ho-menu button:focus-visible{background:rgba(var(--hud-rgb),.12)}
+@media (max-width:1180px) and (min-width:861px){#ho-lab .ho-top .ho-btn[data-ho=fs],#ho-lab .ho-top .ho-btn[data-ho=pause]{display:none}}
+@media (max-width:860px){
+  #ho-lab.ga-full .ho-top .ho-menu-btn{display:inline-flex!important;font-size:14px!important;padding:6px 11px!important}
+  #ho-lab.ga-full .ho-top .ho-st.stale{display:inline-flex!important;font-size:8.5px;letter-spacing:.12em;padding:4px 7px;white-space:nowrap}
+  #ho-lab.ga-full .ho-top h2 small{display:none}
+  #ho-lab.ga-full .ho-top .ho-btn[data-ho=tune]{display:none!important}
+  #ho-menu{top:50px;right:8px;left:8px}
+}
+/* 34" ultrawide and other big screens: scale the interface, not the 3D scene */
+@media (min-width:2200px){
+  #ho-lab .ho-top,#ho-lab .ho-col,#ho-lab .ho-bot,#ho-menu{zoom:1.35}
+  #ho-lab.ga-full .ga-lv,#ho-lab.ga-full .ga-crumb,#ho-lab .ga-zoom{zoom:1.3}
+}
+@media (min-width:3000px){
+  #ho-lab .ho-top,#ho-lab .ho-col,#ho-lab .ho-bot,#ho-menu{zoom:1.6}
+  #ho-lab.ga-full .ga-lv,#ho-lab.ga-full .ga-crumb,#ho-lab .ga-zoom{zoom:1.5}
+}
