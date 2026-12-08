@@ -90,7 +90,7 @@ def test_github_contents_url_gets_token_and_raw_accept(monkeypatch):
         def json(self): return BUNDLED
     monkeypatch.setenv("GITHUB_TOKEN", "t0k")
     monkeypatch.setattr(paragi_hq.requests, "get", lambda url, headers=None, **kw: seen.update(url=url, h=headers) or R())
-    paragi_hq._fetch_map("https://api.github.com/repos/FF-trader12/the-black-book/contents/map.json?ref=claude/hq-map-data")
+    paragi_hq._fetch_map("https://api.github.com/repos/FF-trader12/paragi-hq-data/contents/map.json")
     assert seen["h"]["Authorization"] == "Bearer t0k" and seen["h"]["Accept"] == "application/vnd.github.raw+json"
     seen.clear()
     monkeypatch.setattr(paragi_hq.requests, "get", lambda url, headers=None, **kw: seen.update(h=headers) or R())
