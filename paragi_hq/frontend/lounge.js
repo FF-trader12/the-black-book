@@ -530,7 +530,7 @@ export function buildCasinoLounge(K, projects) {
   const _q = new THREE.Quaternion(), _q2 = new THREE.Quaternion(), _p = V();
   const camPose = (P, out, q) => { out.copy(P.p).applyQuaternion(camera.quaternion).add(camera.position); q.setFromEuler(P.r).premultiply(camera.quaternion); };
   function mixPose(A, B, k) { return { p: A.p.clone().lerp(B.p, k), r: new THREE.Euler(lerp(A.r.x, B.r.x, k), lerp(A.r.y, B.r.y, k), lerp(A.r.z, B.r.z, k)) }; }
-  let view = { third: false, av: null };
+  let view = { third: false, av: null, car: null };
   // in third person your character holds them: the cigar in the right hand, the glass in the left, raised to the mouth to draw or sip
   function handPose(i, toMouth, out, q) {
     const av = view.av; const f = V(-Math.sin(K.cam.yaw), 0, -Math.cos(K.cam.yaw)); headPos(av, HP); const mouth = HP.clone().addScaledVector(f, .13).add(V(0, -.06, 0));
@@ -539,11 +539,13 @@ export function buildCasinoLounge(K, projects) {
     if (i) q.setFromEuler(new THREE.Euler(toMouth * .9, K.cam.yaw, 0, 'YXZ'));
     else q.setFromRotationMatrix(new THREE.Matrix4().lookAt(V(), f.clone().add(V(0, lerp(.25, -.1, toMouth), 0)).addScaledVector(side, lerp(.6, .2, toMouth)), V(0, 1, 0)));
   }
+  const _m4 = new THREE.Matrix4(), _o0 = V(), _up = V(0, 1, 0);
   function placeHeld(dt) {
     const cg = ME.cigar;
     if (cg && ME.phase !== 'light') {
       const k = ease(ME.pose);
-      if (view.third && view.av) { handPose(0, k, _p, _q); cg.position.copy(_p); cg.quaternion.copy(_q); }
+      if (view.car && !view.car.cockpit && view.car.spot) { const o = view.car.out; cg.position.copy(view.car.spot); cg.quaternion.setFromRotationMatrix(_m4.lookAt(_o0, V(o.x + view.car.fwd.x * .4, -.15, o.z + view.car.fwd.z * .4), _up)); }
+      else if (view.third && view.av) { handPose(0, k, _p, _q); cg.position.copy(_p); cg.quaternion.copy(_q); }
       else { camPose(mixPose(P_REST, P_MOUTH, k), _p, _q); cg.position.copy(_p); cg.quaternion.copy(_q); }
     }
     if (D.held) {
@@ -579,6 +581,14 @@ export function buildCasinoLounge(K, projects) {
     // two first puffs to get it going
     for (let i = 0; i < 2; i++) { await puffOnce(.8); await wait(.4); }
   }
+  let lastSpec = null;
+  async function lightAnywhere() {
+    if (ME.cigar && ME.phase !== 'none') return;
+    const spec = lastSpec || CIGARS[0];
+    if (!view.car) { toast('Lighting a ' + spec.name.split(' ')[0] + '. The humidor in the Smokers\' Lounge has others.'); return lightCigar(spec); }
+    const cg = makeCigar(spec); scene.add(cg); ME.cigar = cg; const st0 = cg.userData.st; st0.cut = true; st0.lit = true; st0.heat = .9; ME.phase = 'lit'; ME.pose = 0; cg.userData.layout(); ui();
+    toast('One hand on the wheel, one on the ' + spec.name.split(' ')[0] + '. Hold P to puff.'); await wait(.4); await puffOnce(.8);
+  }
   async function puffOnce(len) { ME.drawing = true; ME.drawT = 0; await wait(len + .45); ME.drawing = false; }
   function puff(on) { if (!ME.cigar || ME.phase !== 'lit') return; if (on && !ME.drawing) { ME.drawing = true; ME.drawT = 0; } if (!on && ME.drawing) ME.drawing = false; }
   function stepCigar(dt) {
@@ -590,7 +600,7 @@ export function buildCasinoLounge(K, projects) {
     if (ME.exhale > 0) { ME.exhale -= dt; }
     else if (ME.exhaleN > 0) { // the cloud: from your mouth, out and down a little, then rolling up and spreading
       const n = Math.min(ME.exhaleN, Math.ceil(dt * 40)); ME.exhaleN -= n; let m, f;
-      if (view.third && view.av) { headPos(view.av, HP); f = V(-Math.sin(K.cam.yaw), 0, -Math.cos(K.cam.yaw)); m = HP.clone().addScaledVector(f, .14).add(V(0, -.05, 0)); } else { f = V(0, 0, -1).applyQuaternion(camera.quaternion); m = camera.position.clone().addScaledVector(f, .4).add(V(0, -.1, 0)); }
+      if (view.car && !view.car.cockpit && view.car.spot) { f = view.car.out.clone(); m = view.car.spot.clone().add(V(0, .12, 0)); } else if (view.third && view.av) { headPos(view.av, HP); f = V(-Math.sin(K.cam.yaw), 0, -Math.cos(K.cam.yaw)); m = HP.clone().addScaledVector(f, .14).add(V(0, -.05, 0)); } else { f = V(0, 0, -1).applyQuaternion(camera.quaternion); m = camera.position.clone().addScaledVector(f, .4).add(V(0, -.1, 0)); }
       for (let i = 0; i < n; i++) emit(m.clone(), f.clone().multiplyScalar(.7 + Math.random() * .7).add(V((Math.random() - .5) * .45, -.06 + Math.random() * .1, (Math.random() - .5) * .25)), { life: 4 + Math.random() * 2, s0: .06, grow: .36, a: .085, buoy: .07, drag: 1.3, tint: .78 });
     }
     // the ember breathes: brighter when you draw, a dull glow between
@@ -639,7 +649,7 @@ export function buildCasinoLounge(K, projects) {
   function openHumidor() {
     pick.textContent = ''; const h = el('div', 'cz-title'); h.append(el('small', null, 'THE HUMIDOR'), el('b', null, 'Choose a cigar')); pick.append(h);
     play(.8, (k) => { humDoor.rotation.y = -ease(k) * 1.5; });
-    CIGARS.forEach((c) => { const b = el('button', 'pl-humi-c'); b.type = 'button'; const sw = el('i'); sw.style.background = '#' + c.col.toString(16).padStart(6, '0'); b.append(sw, el('b', null, c.name), el('small', null, c.note)); b.addEventListener('click', () => { closeHumidor(); lightCigar(c); }); pick.append(b); });
+    CIGARS.forEach((c) => { const b = el('button', 'pl-humi-c'); b.type = 'button'; const sw = el('i'); sw.style.background = '#' + c.col.toString(16).padStart(6, '0'); b.append(sw, el('b', null, c.name), el('small', null, c.note)); b.addEventListener('click', () => { closeHumidor(); lastSpec = c; lightCigar(c); }); pick.append(b); });
     const x = el('button', 'cz-x', 'Close ×'); x.type = 'button'; x.addEventListener('click', closeHumidor); pick.append(x, el('p', 'cz-note', 'Just for fun in the palace. Nothing to buy.'));
     pick.classList.add('on'); pick.setAttribute('aria-hidden', 'false');
   }
@@ -689,7 +699,7 @@ export function buildCasinoLounge(K, projects) {
     humidor: { pos: [HUM.x, 1.7, HUM.z - 2.2], look: [HUM.x, 1.25, HUM.z] },
   };
   return {
-    tick, hooks, seats, puff, sip, knockAsh, putOut, openHumidor, closeHumidor, pour: pourWhisky,
+    tick, hooks, seats, puff, sip, lightAnywhere, knockAsh, putOut, openHumidor, closeHumidor, pour: pourWhisky,
     sitBar() { atBar = true; uiKey = ''; ui(); if (!drink.visible || D.level <= .003) pourWhisky(); },
     stand() { if (atBar && D.onBar && D.level > .003) { D.onBar = false; D.held = true; toast('You take your glass with you. K to sip.'); } atBar = false; uiKey = ''; ui(); },
     holding: () => !!ME.cigar || D.held,
