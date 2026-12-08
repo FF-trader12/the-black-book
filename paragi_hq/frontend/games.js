@@ -23,7 +23,7 @@ export function drawSymbol(g, k, s) {
   g.restore();
 }
 
-export function makeCasino(root, onClose, hooks = {}) {
+export function makeCasino(root, onClose, hooks = {}, opts = {}) {
   const H = (k, ...a) => { try { if (hooks[k]) hooks[k](...a); } catch (e) { console.warn(e); } };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const in3d = () => root.classList.contains('cz-dock');
@@ -38,7 +38,7 @@ export function makeCasino(root, onClose, hooks = {}) {
   const tabs = el('div', 'cz-tabs'); const body = el('div', 'cz-body');
   const note = el('p', 'cz-note', 'Play chips only, just for fun. No real money, nothing leaves this browser.');
   root.append(head, tabs, body, note);
-  const games = { blackjack: blackjack, roulette: roulette, slots: slots }; let cur = null;
+  const games = { blackjack: opts.bjApi ? sharedBlackjack : blackjack, roulette: roulette, slots: slots }; let cur = null;
   const show = (k) => { cur = k; tabs.querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.k === k)); body.textContent = ''; games[k](body); };
   [['blackjack', '♠ Blackjack'], ['roulette', '◉ Roulette'], ['slots', '❖ Slots']].forEach(([k, l]) => { const b = el('button', 'cz-tab', l); b.type = 'button'; b.dataset.k = k; b.addEventListener('click', () => show(k)); tabs.append(b); });
 
@@ -149,6 +149,93 @@ export function makeCasino(root, onClose, hooks = {}) {
   }
 
   // ------------------------------------------------ roulette: single-zero wheel, outside bets and straight numbers
+
+  // ------------------------------------------------ the shared table: everyone signed in plays against one dealer and one shoe.
+  // The server deals and keeps the turns; each browser keeps its own play chips and adds what its hand won, once per round.
+  function sharedBlackjack(box) {
+    const api = opts.bjApi, RN = { T: '10' }, SU = { S: '♠', H: '♥', D: '♦', C: '♣' };
+    const toCard = (code) => (code ? { r: RN[code[0]] || code[0], s: SU[code[1]] } : null);
+    const req = async (body) => { const r = await fetch(api, body ? { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Requested-With': 'paragi' }, body: JSON.stringify(body) } : { credentials: 'same-origin', headers: { Accept: 'application/json' } }); if (!r.ok) throw new Error('bj ' + r.status); return r.json(); };
+    const RKEY = 'pl_bj_round';
+    const felt = el('div', 'cz-felt bj shared');
+    const dLab = el('div', 'cz-lab', 'DEALER'), dRow = el('div', 'cz-row'), msg = el('div', 'cz-msg', 'Joining the table…');
+    const seatsEl = el('div', 'cz-seats'); felt.append(dLab, dRow, msg, seatsEl);
+    const seatEls = []; for (let i = 0; i < 5; i++) { const d = el('div', 'cz-seat'); d.dataset.i = i; seatsEl.append(d); seatEls.push(d); }
+    let S = null, busy = false, stopped = false, lastSeat = null;
+    const mine = () => (S && S.seat != null ? S.seats[S.seat] : null);
+    const place = async (v) => {
+      if (!S) return; if (S.seat == null) { await send({ a: 'sit' }); if (!S || S.seat == null) return; }
+      if (S.phase !== 'bet') { msg.textContent = 'Bets are closed. Wait for the next hand.'; return; }
+      const cur = mine().bet || 0; if (cur + v > chips) { msg.textContent = 'Not enough chips for that.'; return; }
+      send({ a: 'bet', amount: cur + v, have: chips });
+    };
+    const bp = chipRack(() => (mine() ? mine().bet || 0 : 0), (k, v) => place(v), () => { if (S && S.phase === 'bet' && mine()) send({ a: 'bet', amount: 0, have: chips }); });
+    const act = el('div', 'cz-act');
+    const btn = (l, f, cls) => { const b = el('button', 'cz-btn ' + (cls || ''), l); b.type = 'button'; b.addEventListener('click', f); act.append(b); return b; };
+    const bAgain = btn('Same bet', () => { const m = mine(); if (m && m.last && S.phase === 'bet') send({ a: 'bet', amount: Math.min(m.last, chips), have: chips }); }, 'gold');
+    const bHit = btn('Hit', () => send({ a: 'hit' })), bStand = btn('Stand', () => send({ a: 'stand' })), bDbl = btn('Double down', () => send({ a: 'double', have: chips }));
+    const bSeat = btn('Leave seat', () => { if (S && S.seat != null) send({ a: 'leave' }); else send({ a: 'sit' }); }, 'ghost');
+    box.append(felt, bp.el, act);
+    const cardEl = (c) => { const d = el('div', 'cz-card' + (!c ? ' back' : '') + (c && (c.s === '♥' || c.s === '♦') ? ' red' : '')); if (c) d.append(el('i', null, c.r), el('b', null, c.s), el('em', null, c.r)); return d; };
+    const RES = { win: 'Win', bj: 'Blackjack', push: 'Push', lose: 'Lose' };
+    function render() {
+      if (!S) return;
+      dRow.textContent = ''; S.dealer.forEach((c) => dRow.append(cardEl(toCard(c))));
+      dLab.textContent = S.dealer.length ? 'DEALER ' + S.dealer_total + (S.phase === 'play' ? ' showing' : '') : 'DEALER';
+      S.seats.forEach((st, i) => {
+        const d = seatEls[i]; d.textContent = ''; d.className = 'cz-seat' + (st ? '' : ' empty') + (st && st.me ? ' me' : '') + (S.turn === i ? ' turn' : '') + (st && st.result ? ' ' + st.result : '');
+        if (!st) { const b = el('button', 'cz-btn ghost sm', S.seat == null ? 'Sit here' : 'Empty'); b.type = 'button'; b.disabled = S.seat != null; b.addEventListener('click', () => send({ a: 'sit', seat: i })); d.append(b); return; }
+        d.append(el('b', null, st.me ? 'You' : st.name));
+        const row = el('div', 'cz-mini-row'); st.cards.forEach((c) => row.append(cardEl(toCard(c)))); d.append(row);
+        const info = st.cards.length ? st.total + (st.state === 'bust' ? ' bust' : st.state === 'bj' ? ' blackjack' : '') : (st.bet ? 'ready' : 'betting…');
+        d.append(el('small', null, info + (st.bet ? ' · ' + fmt(st.bet) + (st.doubled ? ' (x2)' : '') : '')));
+        if (st.result) d.append(el('em', null, RES[st.result] + (st.net ? (st.net > 0 ? ' +' : ' ') + fmt(st.net) : '')));
+        if (st.me) { d.dataset.drop = 'bj'; d.addEventListener('click', () => place(bp.sel())); }
+      });
+      const m = mine(), left = S.left != null ? ' · ' + Math.ceil(S.left) + 's' : '';
+      if (S.phase === 'bet') msg.textContent = S.seat == null ? 'The table is full. Watching.' : (m && m.bet ? 'Bet in. ' : 'Place your bet. ') + (S.left != null ? 'Dealing in ' + Math.ceil(S.left) + 's (sooner once everyone has bet).' : 'The cards come out 10s after the first bet.');
+      else if (S.phase === 'play') { const t = S.seats[S.turn]; msg.textContent = t ? (t.me ? 'Your turn: hit, stand or double' : t.name + "'s turn") + left : 'Dealer to play…'; }
+      else msg.textContent = m && m.result ? (m.result === 'lose' ? 'Dealer wins. ' : m.result === 'push' ? 'Push. Bet back. ' : 'You win +' + fmt(m.net) + '. ') + 'Next hand shortly.' : 'Dealer has ' + S.dealer_total + '. Next hand shortly.';
+      msg.className = 'cz-msg' + (S.phase === 'show' && m && m.result ? (m.result === 'lose' ? ' lose' : m.result === 'push' ? '' : ' win') : '');
+      const myTurn = S.phase === 'play' && S.turn === S.seat && m && m.state === 'in';
+      bHit.disabled = bStand.disabled = !myTurn || busy; bDbl.disabled = !myTurn || busy || m.cards.length !== 2 || chips < m.bet * 2;
+      bAgain.disabled = !(S.phase === 'bet' && m && m.last && !m.bet); bAgain.textContent = m && m.last ? 'Same bet · ' + fmt(Math.min(m.last, chips)) : 'Same bet';
+      bSeat.textContent = S.seat != null ? 'Leave seat' : 'Take a seat'; bp.refresh();
+    }
+    // the 3D table: deal what is new since the last look, in the order a dealer would
+    const seen = { round: null, d: 0, hole: false, seats: [0, 0, 0, 0, 0], settled: false, dirty: false };
+    function sync3d() {
+      const st = S; if (st.seat !== lastSeat) { lastSeat = st.seat; if (st.seat != null) H('bjsSeat', st.seat); }
+      if (st.phase === 'bet') { if (seen.dirty) { H('bjsReset'); seen.d = 0; seen.hole = false; seen.seats = [0, 0, 0, 0, 0]; seen.settled = false; seen.dirty = false; } H('bjsBets', st.seats.map((x) => (x ? x.bet : 0))); return; }
+      if (seen.round !== st.round) {
+        if (seen.dirty) H('bjsReset'); seen.round = st.round; seen.d = 0; seen.hole = false; seen.seats = [0, 0, 0, 0, 0]; seen.settled = false; seen.dirty = true;
+        H('bjsBets', st.seats.map((x) => (x && x.cards.length ? x.bet : 0)));
+        const ps = st.seats.map((x, i) => (x && x.cards.length ? i : -1)).filter((i) => i >= 0);
+        for (let k = 0; k < 2; k++) { ps.forEach((i) => { H('bjsCard', i, toCard(st.seats[i].cards[k]), false); seen.seats[i] = k + 1; }); const dc = st.dealer[k]; H('bjsCard', 'd', toCard(dc), k === 1 && !dc); seen.d = k + 1; if (k === 1 && !dc) seen.hole = true; }
+      }
+      st.seats.forEach((x, i) => { if (!x) return; while (seen.seats[i] < x.cards.length) { H('bjsCard', i, toCard(x.cards[seen.seats[i]]), false); seen.seats[i]++; } });
+      if (seen.hole && st.dealer[1]) { H('bjsReveal', toCard(st.dealer[1])); seen.hole = false; }
+      while (seen.d < st.dealer.length && st.dealer[seen.d]) { H('bjsCard', 'd', toCard(st.dealer[seen.d]), false); seen.d++; }
+      if (st.phase === 'show' && !seen.settled) { seen.settled = true; H('bjsSettle', st.seats.map((x, i) => (x && x.result ? [i, x.result, x.doubled ? x.bet : x.bet] : null)).filter(Boolean)); }
+    }
+    function apply(st) {
+      S = st; const m = mine();
+      if (st.phase === 'show' && m && m.net != null && localStorage.getItem(RKEY) !== String(st.round)) { chips = Math.max(0, chips + m.net); save(); try { localStorage.setItem(RKEY, String(st.round)); } catch { /* */ } }
+      try { sync3d(); } catch (e) { console.warn(e); }
+      render(); if (st.error) msg.textContent = st.error;
+    }
+    async function send(body) { busy = true; render(); try { apply(await req(body)); } catch { msg.textContent = 'The table is not answering. Trying again…'; } busy = false; render(); }
+    async function loop() {
+      try { apply(await req({ a: 'sit' })); } catch { box.textContent = ''; blackjack(box); return; } // no server (a preview): the solo table
+      while (!stopped) {
+        await wait(800);
+        if (!box.isConnected || !root.classList.contains('on')) { stopped = true; if (S && S.seat != null) req({ a: 'leave' }).catch(() => {}); H('bjsReset'); H('bjsBets', [0, 0, 0, 0, 0]); break; }
+        if (busy) continue; try { apply(await req()); } catch { /* keep trying */ }
+      }
+    }
+    loop();
+  }
+
   function roulette(box) {
     const ORDER = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26];
     const REDS = new Set([1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36]);
