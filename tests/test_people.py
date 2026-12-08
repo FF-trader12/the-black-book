@@ -249,3 +249,16 @@ def test_palace_page_has_people_hooks(app):
     html = c.get("/hq/?view=palace").get_data(as_text=True)
     for bit in ('data-presence="/hq/api/presence"', 'data-chat="/hq/api/chat"', 'data-me="/hq/api/me"', 'id="pl-pick"', 'data-pl="char"', "/admins"):
         assert bit in html
+
+
+def test_shared_blackjack_table_over_http(app):
+    sam, _ = login(app, "sam", "sam-password-1")
+    ria, _ = login(app, "ria", "ria-password-1")
+    assert app.test_client().get("/hq/api/bj").status_code in (401, 302)
+    assert sam.post("/hq/api/bj", json={"a": "sit"}).status_code == 400  # needs the JSON header
+    a = sam.post("/hq/api/bj", json={"a": "sit"}, headers=JSON).get_json()
+    b = ria.post("/hq/api/bj", json={"a": "sit"}, headers=JSON).get_json()
+    assert a["seat"] != b["seat"]
+    st = sam.get("/hq/api/bj").get_json()
+    assert sorted(s["name"] for s in st["seats"] if s) == ["Ria", "Sam"]
+    assert [s["me"] for s in st["seats"] if s and s["name"] == "Sam"] == [True]

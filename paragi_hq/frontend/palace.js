@@ -1302,7 +1302,9 @@ async function start() {
   flushInst(); buildMenu(groups); PROJ.push(...pr); fillVault(); setupNeeds();
   if (!QL.spots) { const sp = []; scene.traverse((o) => { if (o.isSpotLight) sp.push(o); }); sp.forEach((o) => { scene.remove(o); if (o.target) scene.remove(o.target); }); }
   if ($('#pl-meet')) { holoBoard(MEET.trade, pr); holoBoard(MEET.board, pr); }
-  if ($('#pl-casino')) casino = makeCasino($('#pl-casino'), () => stand(), LG ? LG.hooks : {});
+  // the shared blackjack table moves you to your own seat round the curve
+  if (LG) LG.hooks.bjsSeat = (i) => { if (seated !== 'casino' || !LG.bjSeatView) return; const v = LG.bjSeatView(i), to = new THREE.Vector3(...v.pos); if (to.distanceTo(camera.position) < .05) return; const c = new THREE.CatmullRomCurve3([camera.position.clone(), to]); cam.fly = { curve: c, t: 0, dur: .9, look: new THREE.Vector3(...v.look), yaw0: cam.yaw, pitch0: cam.pitch, k: 'lounge' }; };
+  if ($('#pl-casino')) casino = makeCasino($('#pl-casino'), () => stand(), LG ? LG.hooks : {}, { bjApi: body.dataset.bj });
   people = makePeople({ extra: () => DRIVE && DRIVE.presence(), envFor: (rr) => { const pm = new THREE.PMREMGenerator(rr); const t = pm.fromScene(new RoomEnvironment(), .04).texture; pm.dispose(); return t; }, scene, camera, cam, regionAt, seatPose, el, body, toast, roomName: (k) => (R[k] && R[k].name) || (k === 'grounds' ? 'The Grounds' : ''), goTo: (p) => { if (seated) stand(); const k = p.room && (LOC[p.room] ? p.room : null); if (k) routeTo(k); } });
   people.onSeat = (seat) => { if (!seated || !seatAt || (seat[0] === seatAt[0] && seat[1] === seatAt[1])) return; seatAt = seat; const v = seatView(seat[0], seat[1]); camera.position.set(...v.pos); setLook(camera.position, new THREE.Vector3(...v.look)); };
   people.start();

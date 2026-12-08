@@ -320,3 +320,16 @@ body.leaving #pl-hands,body.picking #pl-hands{display:none}
 .cz-dock .cz-n,.cz-dock .cz-o{padding:3px 0;font-size:12px}
 .cz-dock .cz-felt.rl .cz-msg{font-size:14px}
 @media (max-height:900px) and (min-width:821px){.cz-dock .cz-head{margin-bottom:2px}.cz-dock .cz-bet{margin:4px 0}}
+/* the shared blackjack table: five seats round the curve */
+.cz-seats{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:10px}
+.cz-seat{min-height:96px;padding:8px 6px;border:1px dashed rgba(243,231,207,.35);border-radius:10px;display:flex;flex-direction:column;align-items:center;gap:4px;text-align:center;background:rgba(0,0,0,.12)}
+.cz-seat b{font:600 13px Inter,sans-serif;color:#f3e7cf}.cz-seat small{font:500 11px var(--mono);color:rgba(243,231,207,.75)}
+.cz-seat em{font:700 11px var(--mono);font-style:normal;letter-spacing:.06em;text-transform:uppercase;color:#f3dfb0}
+.cz-seat.me{border-style:solid;border-color:rgba(243,223,176,.7)}.cz-seat.turn{box-shadow:0 0 0 2px #f3dfb0,0 0 18px rgba(243,223,176,.45)}
+.cz-seat.lose em{color:#ff9a8a}.cz-seat.win em,.cz-seat.bj em{color:#9affc0}.cz-seat.empty{justify-content:center;opacity:.8}
+.cz-seat.hot{background:rgba(243,223,176,.12)}
+.cz-mini-row{display:flex;gap:2px;justify-content:center;flex-wrap:wrap}
+.cz-mini-row .cz-card{width:28px;height:40px;border-radius:4px;animation:none}.cz-mini-row .cz-card i{left:3px;top:2px;font-size:11px}.cz-mini-row .cz-card b{top:12px;font-size:16px}.cz-mini-row .cz-card em{display:none}.cz-mini-row .cz-card.back{border-width:2px}
+.cz-dock .cz-seats{gap:6px;margin-top:6px}.cz-dock .cz-seat{min-height:0;padding:5px 4px}
+.cz-felt.bj.shared .cz-row{min-height:44px}
+@media (max-width:820px){.cz-seats{grid-template-columns:repeat(3,minmax(0,1fr))}}

@@ -195,7 +195,12 @@ export function buildCasinoLounge(K, projects) {
   const cardG = new THREE.PlaneGeometry(CW, CH);
   function makeCard(c) { const g = new THREE.Group(); const f = new THREE.Mesh(cardG, faceM(c)); f.rotation.x = -Math.PI / 2; f.position.y = .0005; const b = new THREE.Mesh(cardG, backM); b.rotation.x = Math.PI / 2; b.position.y = -.0005; f.castShadow = b.castShadow = true; g.add(f, b); bj.add(g); return g; }
   const SHOE = V(.98, 1.03, -.32), DISCARD = V(-1.04, 1.0, -.42);
-  const bjState = { cards: [], pc: 0, dc: 0, hole: null, bet: null, betAmt: 0, keepAmt: 0, clearAt: 0 };
+  const bjState = { cards: [], pc: 0, dc: 0, pcs: [0, 0, 0, 0, 0], hole: null, bet: null, betAmt: 0, keepAmt: 0, clearAt: 0, stacks: [null, null, null, null, null] };
+  // the five places round the curve, first base (seat 0) on the dealer's left. Seat 2 is the middle one the solo game uses.
+  const BJC = V(0, 0, -.2), seatTh = (s) => (2 - s) * .36, seatDir = (s) => V(Math.sin(seatTh(s)), 0, Math.cos(seatTh(s)));
+  const seatCard = (s, i) => { const d = seatDir(s), tn = V(d.z, 0, -d.x); return BJC.clone().addScaledVector(d, .78 - i * .03).addScaledVector(tn, -.05 + i * .062).setY(.929 + i * .0012); };
+  const seatSpot = (s) => BJC.clone().addScaledVector(seatDir(s), 1.0).setY(.928);
+  const seatHome = (s) => BJC.clone().addScaledVector(seatDir(s), 1.55).setY(.93);
   // chips: real-size stacks (a touch bigger so they read), denominations by colour
   const CHIPC = { 5000: 0xb0121e, 1000: 0x161616, 500: 0x6a1f8a, 100: 0x2a5fa8 };
   const chipSide = tex(canvas(128, 16, (g, w, h) => { g.fillStyle = '#fff'; g.fillRect(0, 0, w, h); g.fillStyle = '#000'; for (let x = 0; x < w; x += 16) g.fillRect(x, 0, 8, h); }));
@@ -208,17 +213,17 @@ export function buildCasinoLounge(K, projects) {
   async function slide(obj, to, dur, lift = 0) { const from = obj.position.clone(); await play(dur, (k) => { const e = ease(k); obj.position.lerpVectors(from, to, e); obj.position.y += Math.sin(k * Math.PI) * lift; }); }
   // the dealer's hands follow what they are doing: from the shoe to the spot, a flip of the hole card, the sweep
   let dealerT = null; // { i, target, w }
-  async function dealCard(who, c, hidden) {
-    const i = who === 'd' ? bjState.dc++ : bjState.pc++, card = makeCard(c); card.rotation.z = Math.PI; card.position.copy(SHOE); card.rotation.y = -.5;
-    const to = who === 'd' ? V(-.14 + i * .1, .929 + i * .0012, -.02) : V(-.05 + i * .062, .929 + i * .0012, .58 - i * .03);
-    const ry = (Math.random() - .5) * .08, faceUp = !hidden; bjState.cards.push(card); if (hidden) bjState.hole = card;
+  async function dealCard(who, c, hidden, seat = 2) {
+    const i = who === 'd' ? bjState.dc++ : bjState.pcs[seat]++, card = makeCard(c || { r: 'A', s: '♠' }); card.rotation.z = Math.PI; card.position.copy(SHOE); card.rotation.y = -.5;
+    const to = who === 'd' ? V(-.14 + i * .1, .929 + i * .0012, -.02) : seatCard(seat, i);
+    const ry = (who === 'd' ? 0 : seatTh(seat)) + (Math.random() - .5) * .08, faceUp = !hidden; bjState.cards.push(card); if (hidden) bjState.hole = card;
     const from = card.position.clone(), arm = 1;
     await play(.18, (k) => { dealerT = { i: arm, target: bj.localToWorld(from.clone().add(V(0, .02, 0))), w: easeOut(k) }; });
     await play(.42, (k) => { const e = easeOut(k); card.position.lerpVectors(from, to, e); card.position.y += Math.sin(k * Math.PI) * .07; card.rotation.y = lerp(-.5, ry, e); if (faceUp) card.rotation.z = Math.PI * (1 - clamp01((k - .15) / .7)); dealerT = { i: arm, target: bj.localToWorld(card.position.clone().add(V(0, .03, 0))), w: k < .6 ? 1 : 1 - (k - .6) / .4 }; });
     card.position.copy(to); if (faceUp) card.rotation.z = 0; dealerT = null;
   }
-  async function revealHole() { const c = bjState.hole; if (!c) return; bjState.hole = null; const p0 = c.position.clone(); await play(.45, (k) => { const e = ease(k); c.rotation.z = Math.PI * (1 - e); c.position.y = p0.y + Math.sin(k * Math.PI) * .05; c.position.x = p0.x + Math.sin(k * Math.PI) * .03; dealerT = { i: 0, target: bj.localToWorld(c.position.clone().add(V(0, .02, 0))), w: Math.sin(k * Math.PI) }; }); c.position.copy(p0); c.rotation.z = 0; dealerT = null; }
-  async function sweepCards() { const cs = bjState.cards.splice(0); bjState.pc = 0; bjState.dc = 0; bjState.hole = null; if (!cs.length) return; await Promise.all(cs.map(async (c, i) => { await wait(i * .05); const to = DISCARD.clone().add(V(0, i * .001, 0)); const p0 = c.position.clone(); await play(.4, (k) => { const e = ease(k); c.position.lerpVectors(p0, to, e); c.position.y += Math.sin(k * Math.PI) * .05; c.rotation.z = c.rotation.z > 1 ? Math.PI : lerp(0, Math.PI, e); dealerT = { i: 0, target: bj.localToWorld(c.position.clone()), w: Math.sin(k * Math.PI) }; }); bj.remove(c); })); dealerT = null; }
+  async function revealHole(face) { const c = bjState.hole; if (!c) return; bjState.hole = null; if (face) c.children[0].material = faceM(face); const p0 = c.position.clone(); await play(.45, (k) => { const e = ease(k); c.rotation.z = Math.PI * (1 - e); c.position.y = p0.y + Math.sin(k * Math.PI) * .05; c.position.x = p0.x + Math.sin(k * Math.PI) * .03; dealerT = { i: 0, target: bj.localToWorld(c.position.clone().add(V(0, .02, 0))), w: Math.sin(k * Math.PI) }; }); c.position.copy(p0); c.rotation.z = 0; dealerT = null; }
+  async function sweepCards() { const cs = bjState.cards.splice(0); bjState.pc = 0; bjState.dc = 0; bjState.pcs = [0, 0, 0, 0, 0]; bjState.hole = null; if (!cs.length) return; await Promise.all(cs.map(async (c, i) => { await wait(i * .05); const to = DISCARD.clone().add(V(0, i * .001, 0)); const p0 = c.position.clone(); await play(.4, (k) => { const e = ease(k); c.position.lerpVectors(p0, to, e); c.position.y += Math.sin(k * Math.PI) * .05; c.rotation.z = c.rotation.z > 1 ? Math.PI : lerp(0, Math.PI, e); dealerT = { i: 0, target: bj.localToWorld(c.position.clone()), w: Math.sin(k * Math.PI) }; }); bj.remove(c); })); dealerT = null; }
   async function settleChips(kind, bet) {
     const st0 = bjState.bet; bjState.clearAt = NOW + 2.6;
     if (kind === 'lose' && st0) { await wait(.4); await slide(st0, TRAY.clone(), .5, .04); bj.remove(st0); bjState.bet = null; }
@@ -690,8 +695,23 @@ export function buildCasinoLounge(K, projects) {
     ui();
   }
 
+  // the shared table: everyone's stacks, and a queue so cards come out one at a time in the order the server dealt them
+  let bjQ = Promise.resolve();
+  const queue = (f) => { bjQ = bjQ.then(f).catch((e) => console.warn(e)); return bjQ; };
+  function setSeatBet(s, amount) { const old = bjState.stacks[s]; if (old) bj.remove(old); bjState.stacks[s] = null; if (amount > 0) { const g = chipStack(amount, bj); g.position.copy(seatSpot(s)); bjState.stacks[s] = g; } }
+  async function settleSeat(s, kind, bet) {
+    const st0 = bjState.stacks[s]; if (!st0) return; bjState.stacks[s] = null;
+    if (kind === 'lose') { await slide(st0, TRAY.clone(), .5, .04); bj.remove(st0); return; }
+    if (kind === 'win' || kind === 'bj') { const pay = chipStack(Math.floor(bet * (kind === 'bj' ? 1.5 : 1)), bj); pay.position.copy(TRAY); await slide(pay, seatSpot(s).add(V(.08, 0, .02)), .5, .05); await wait(.5); await Promise.all([slide(pay, seatHome(s), .4), slide(st0, seatHome(s), .4)]); bj.remove(pay); bj.remove(st0); return; }
+    await wait(.8); await slide(st0, seatHome(s), .4); bj.remove(st0);
+  }
   // ---------------------------------------------------------------- what the palace and the casino panel use
   const hooks = {
+    bjsReset: () => queue(async () => { bjState.clearAt = 0; await sweepCards(); }),
+    bjsBets: (amounts) => { amounts.forEach((a, s) => { const cur = bjState.stacks[s]; if ((cur ? cur.userData.amt : 0) !== a) { setSeatBet(s, a); if (bjState.stacks[s]) bjState.stacks[s].userData.amt = a; } }); },
+    bjsCard: (seat, c, hidden) => queue(() => dealCard(seat === 'd' ? 'd' : 'p', c, hidden, seat === 'd' ? 2 : seat)),
+    bjsReveal: (c) => queue(() => revealHole(c)),
+    bjsSettle: (list) => queue(async () => { await Promise.all(list.map(([s, kind, bet], k) => wait(k * .25).then(() => settleSeat(s, kind, bet)))); }),
     bjClear: () => { bjState.clearAt = 0; sweepCards(); },
     bjBet: (a) => { if (!bjState.clearAt) setBet(a); else bjState.keepAmt = a; },
     bjCard: (who, c, hidden) => { dealCard(who, c, hidden); },
@@ -713,7 +733,8 @@ export function buildCasinoLounge(K, projects) {
     humidor: { pos: [HUM.x, 1.7, HUM.z - 2.2], look: [HUM.x, 1.25, HUM.z] },
   };
   return {
-    tick, hooks, seats, puff, sip, lightAnywhere, knockAsh, putOut, openHumidor, closeHumidor, pour: pourWhisky,
+    tick, hooks, seats, puff, sip, lightAnywhere,
+    bjSeatView(i) { const d = seatDir(i), p = BJC.clone().addScaledVector(d, 1.55), l = BJC.clone().addScaledVector(d, .5); return { pos: [BJ.x + p.x, 1.62, BJ.z + p.z], look: [BJ.x + l.x, .55, BJ.z + l.z] }; }, knockAsh, putOut, openHumidor, closeHumidor, pour: pourWhisky,
     sitBar(o) { atBar = true; uiKey = ''; handOver = !!(o && o.hand); ui(); if (!drink.visible || D.level <= .003) pourWhisky(); else if (handOver && D.onBar) { handOver = false; D.onBar = false; D.held = true; atBar = false; uiKey = ''; ui(); toast('You pick up your glass. K to sip.'); } },
     stand() { if (atBar && D.onBar && D.level > .003) { D.onBar = false; D.held = true; toast('You take your glass with you. K to sip.'); } atBar = false; uiKey = ''; ui(); },
     holding: () => !!ME.cigar || D.held,

@@ -22,7 +22,7 @@ import time
 
 import requests
 
-from . import brain, github_live, markets, people
+from . import blackjack, brain, github_live, markets, people
 
 try:
     from paragi import accounts
@@ -340,6 +340,19 @@ def api_chat():
     except ValueError:
         after = 0
     return jsonify(people.chat_since(store(), after))
+
+
+@bp.route("/api/bj", methods=["GET", "POST"])
+@admin_required(api=True)
+def api_bj():
+    """The shared blackjack table (play chips only): GET to watch, POST {"a": "sit"|"bet"|"hit"|...} to play."""
+    body = {"a": "look"}
+    if request.method == "POST":
+        if not json_post_ok():
+            return jsonify(error="bad request"), 400
+        body = request.get_json(silent=True) or {}
+    m = me()
+    return jsonify(blackjack.act(store(), m["name"].lower(), m["name"], body))
 
 
 @bp.route("/api/ask", methods=["POST"])
