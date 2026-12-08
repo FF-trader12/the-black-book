@@ -42,7 +42,7 @@ function G(o){var me=this;this.o=o;this.N=[];this.proj=[];this.btn=[];this.panTo
   this.edge=document.createElement('div');this.edge.className='ga-edges';this.host.appendChild(this.edge);this.edgeB={};
   this.edge.addEventListener('click',function(e){var b=e.target.closest('[data-e]');if(b){var i=me.N.findIndex(function(n){return n.k===b.getAttribute('data-e');});if(i>=0)me.pick(i);}});
   this.mm=document.createElement('canvas');this.mm.className='ga-mm';this.mm.width=280;this.mm.height=280;this.mm.setAttribute('aria-label','Minimap: tap a district to fly there');this.host.appendChild(this.mm);
-  var gl=this.cv.getContext('webgl',{alpha:false,antialias:false,preserveDrawingBuffer:true,powerPreference:'high-performance'});this.gl=gl;
+  var gl=this.cv.getContext('webgl',{alpha:false,antialias:false,preserveDrawingBuffer:false,powerPreference:'high-performance'});this.gl=gl;
   if(!gl||!this.init()){this.gl=null;return;}
   window.__oG=this;this.systems();this.buildStatic();this.input();var last=performance.now();
   var slow=0,fN=0;(function loop(t){requestAnimationFrame(loop);var raw=(t-last)/1000,dt=Math.min(.05,raw);last=t;if(!me.active||document.hidden)return;
