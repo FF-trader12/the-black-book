@@ -178,6 +178,8 @@ function wheelGeos(r, w) {
 export function buildCar(opts) {
   const S = shared(opts.env, opts.logo); const model = MODELS[opts.model % MODELS.length], paint = PAINTS[opts.paint % PAINTS.length];
   const mod = { sx: model.scale[0], sy: model.scale[1] };
+  // workshop upgrades (all optional): up = { aero: 'stock'|'none'|'duck'|'wing', rim: 'dark'|'chrome'|'gold'|'carbon', low: 0|1, cal: '#rrggbb', eng, tyre, exh }
+  const up = opts.up || {}; const aero = up.aero && up.aero !== 'stock' ? up.aero : model.wing ? 'wing' : model.ducktail ? 'duck' : 'none';
   const lo = !!opts.lite, N = lo ? 40 : 90;
   const body = paintMat(S, paint);
   const G = { body: [], under: [], carbon: [], trim: [], mesh: [], glass: [], louvre: [], lens: [], head: [], tail: [], amber: [], chrome: [], exhaust: [], seat: [], alc: [], screen: [], plate: [], logo: [] };
@@ -237,11 +239,11 @@ export function buildCar(opts) {
   // mirrors on carbon stalks
   for (const s of [-1, 1]) { const p = onPanel(5, .5, .15, mod); const m = new RoundedBoxGeometry(.2, .09, .13, 2, .035); m.translate(s * (p.x + .16), p.y + .02, .5); G.body.push(m); const st = new THREE.BoxGeometry(.12, .02, .03); st.translate(s * (p.x + .05), p.y, .5); G.carbon.push(st); const gl = new THREE.PlaneGeometry(.15, .07); gl.rotateY(Math.PI); gl.translate(s * (p.x + .16), p.y + .02, .432); G.chrome.push(gl); }
   // wing or ducktail
-  if (model.wing) {
+  if (aero === 'wing') {
     const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.bezierCurveTo(.1, .05, .3, .05, .42, .01); sh.lineTo(.42, -.005); sh.bezierCurveTo(.3, .015, .1, .0, 0, -.02);
     const w = new THREE.ExtrudeGeometry(sh, { depth: 1.9, bevelEnabled: false, curveSegments: 8 }); w.rotateY(-Math.PI / 2); w.translate(.95, 1.17 * mod.sy, -2.32); G.carbon.push(w);
     for (const s of [-1, 1]) { const u = new THREE.BoxGeometry(.03, .24, .18); u.translate(s * .45, 1.06 * mod.sy, -2.15); G.carbon.push(u); const e = new THREE.BoxGeometry(.012, .14, .5); e.translate(s * .96, 1.17 * mod.sy, -2.12); G.carbon.push(e); }
-  } else if (model.ducktail) { const d = new THREE.BoxGeometry(tw * 1.8, .03, .18); d.rotateX(.25); d.translate(0, PT[7][1] + .02, -2.22); G.carbon.push(d); }
+  } else if (aero === 'duck') { const d = new THREE.BoxGeometry(tw * 1.8, .03, .18); d.rotateX(.25); d.translate(0, PT[7][1] + .02, -2.22); G.carbon.push(d); }
   else { const d = new THREE.BoxGeometry(tw * 1.6, .02, .1); d.translate(0, PT[6][1] + .01, -2.27); G.trim.push(d); }
   // the cabin you see through the glass: seats, dash, wheel, the centre screen
   if (!lo) {
@@ -271,8 +273,8 @@ export function buildCar(opts) {
     shell.add(m);
   }
   // wheels: spin group (tyre, rim, disc) inside a steer group, caliper fixed to the steer group
-  const rimMat = paint.rim === 'gold' ? S.m.rimGold : paint.rim === 'chrome' ? S.m.rimChrome : S.m.rimDark;
-  const calMat = new THREE.MeshPhysicalMaterial({ color: paint.cal, metalness: .2, roughness: .3, clearcoat: 1 });
+  const rimK = up.rim || paint.rim; const rimMat = rimK === 'gold' ? S.m.rimGold : rimK === 'chrome' ? S.m.rimChrome : rimK === 'carbon' ? S.m.carbon : S.m.rimDark;
+  const calMat = new THREE.MeshPhysicalMaterial({ color: up.cal ? new THREE.Color(up.cal) : paint.cal, metalness: .2, roughness: .3, clearcoat: 1 });
   const wheels = [];
   for (const [zc, front] of [[WHEEL.zf, true], [WHEEL.zr, false]]) for (const s of [-1, 1]) {
     const geo = front ? S.wheelGeo.f : S.wheelGeo.r; const r = front ? WHEEL.rf : WHEEL.rr; const tw2 = WHEEL.track * mod.sx + (front ? 0 : .02);
@@ -292,6 +294,18 @@ export function buildCar(opts) {
   const hp = onPanel(4, 2.02, .2, mod, .03); const heads = [-1, 1].map((sd) => glowAt(sd * hp.x, hp.y, 2.05, 0xfff4e0, .55, .55));
   const tails = [-1, 1].map((sd) => glowAt(sd * (tw - .18), PT[4][1] - .13, zT - .05, 0xff2a1a, .5, .35));
   const exhausts = [-1, 1].map((sd) => new THREE.Vector3(sd * .11, PT[0][1] + .22, zT - .14));
-  car.userData.car = { model, paint, wheels, shell, mats: { tail: shell.children.find((m) => m.userData.part === 'tail') }, tailMat, heads, tails, exhausts };
+  const base = up.low ? -.03 : 0; shell.position.y = base; // lowered suspension sits the body down over the wheels
+  car.userData.car = { base, up, aero, mi: opts.model % MODELS.length, pi: opts.paint % PAINTS.length, model, paint, wheels, shell, mats: { tail: shell.children.find((m) => m.userData.part === 'tail') }, tailMat, heads, tails, exhausts };
   return car;
+}
+
+// free a car's own geometry and materials (the wheels and common materials are shared, so they stay)
+export function disposeCar(car) {
+  const S = SHARED; const keepG = new Set(), keepM = new Set();
+  if (S) { for (const set of Object.values(S.wheelGeo || {})) for (const g of Object.values(set)) if (g && g.isBufferGeometry) keepG.add(g); for (const m of Object.values(S.m || {})) keepM.add(m); }
+  car.traverse((o) => {
+    if (o.geometry && !keepG.has(o.geometry)) o.geometry.dispose();
+    const ms = Array.isArray(o.material) ? o.material : o.material ? [o.material] : [];
+    ms.forEach((m) => { if (!keepM.has(m) && m.isMaterial && !(m.map && m.map === (S && S.flameTex))) m.dispose(); });
+  });
 }
