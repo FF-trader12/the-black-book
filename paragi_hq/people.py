@@ -22,10 +22,22 @@ CHAT_KEEP_SECONDS = 24 * 3600
 CHAT_KEEP = 200
 CHAT_MAX_LEN = 400
 
-# Characters to pick from (drawn in the browser by paragi_hq/frontend/people.js).
-CHARACTERS = ("chairman", "trader", "strategist", "captain", "android", "analyst")
-SKINS = 5
-HAIRS = 6
+# Character parts people can mix (drawn in the browser by paragi_hq/frontend/avatar.js; keep the lists in step).
+CHOICES = {
+    "char": ("threepiece", "suit", "coat", "uniform", "hoodie", "tee", "robot"),  # the outfit
+    "hairstyle": ("slick", "short", "quiff", "buzz", "long", "bun", "afro", "bald"),
+    "beard": ("none", "stubble", "beard", "goatee", "moustache"),
+    "hat": ("none", "cap", "capback", "beanie", "captain", "headset"),
+    "glasses": ("none", "round", "square", "shades"),
+    "tie": ("none", "tie", "bow"),
+    "shoes": ("formal", "trainers", "boots"),
+}
+NUMBERS = {"skin": 8, "hair": 8, "build": 3, "height": 3}
+COLOUR_KEYS = {"colour": "#c9a25a", "top": "#16161b", "legs": "#16161b"}
+LOOK_KEYS = tuple(CHOICES) + tuple(NUMBERS) + tuple(COLOUR_KEYS)
+CHARACTERS = CHOICES["char"]
+SKINS = NUMBERS["skin"]
+HAIRS = NUMBERS["hair"]
 # Meeting tables. Boardroom: seat 0 is the head of the table and is kept for the owner; 1-12 are the side chairs.
 TABLES = {"board": 13, "trade": 1}
 ROOM_RE = re.compile(r"^[a-z_0-9]{1,16}$")
@@ -88,12 +100,18 @@ def _num(v, lo, hi, default=0.0):
 
 
 def clean_look(raw):
+    """Only known parts, numbers in range and #rrggbb colours get through. No outfit means "still choosing"."""
     raw = raw if isinstance(raw, dict) else {}
-    char = raw.get("char") if raw.get("char") in CHARACTERS else None
-    skin = int(_num(raw.get("skin"), 0, SKINS - 1))
-    colour = raw.get("colour") if isinstance(raw.get("colour"), str) and COLOUR_RE.match(raw.get("colour")) else "#c9a25a"
-    hair = int(_num(raw.get("hair"), 0, HAIRS - 1))
-    return {"char": char, "skin": skin, "hair": hair, "colour": colour.lower()}
+    out = {}
+    for k, allowed in CHOICES.items():
+        v = raw.get(k)
+        out[k] = v if v in allowed else (None if k == "char" else allowed[0])
+    for k, n in NUMBERS.items():
+        out[k] = int(_num(raw.get(k), 0, n - 1, default=1 if k in ("build", "height") else 0))
+    for k, default in COLOUR_KEYS.items():
+        v = raw.get(k)
+        out[k] = v.lower() if isinstance(v, str) and COLOUR_RE.match(v) else default
+    return out
 
 
 def _seat_for(data, key, is_owner, table):
@@ -132,8 +150,7 @@ def heartbeat(store, key, name, role, raw):
             seat = [sit, i] if i is not None else None
         data["people"][key] = {"name": name, "role": role, "at": now, "room": room, "seat": seat, **pos, **look}
         others = [{"name": p["name"], "owner": p.get("role") == "owner", "room": p.get("room", ""), "seat": p.get("seat"),
-                   "x": p.get("x", 0), "y": p.get("y", 0), "z": p.get("z", 0), "ry": p.get("ry", 0), "moving": p.get("moving", False), "char": p.get("char"), "skin": p.get("skin", 0), "hair": p.get("hair", 0),
-                   "colour": p.get("colour", "#c9a25a"), "ago": round(now - p.get("at", now), 1)}
+                   "x": p.get("x", 0), "y": p.get("y", 0), "z": p.get("z", 0), "ry": p.get("ry", 0), "moving": p.get("moving", False), **{k: p.get(k) for k in LOOK_KEYS}, "ago": round(now - p.get("at", now), 1)}
                   for k, p in sorted(data["people"].items()) if k != key]
         return seat, others, data["seq"]
     seat, others, seq = store.update(fn)

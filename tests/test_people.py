@@ -1,5 +1,6 @@
 """Extra admin logins, per-person money access, the Admins page, and live presence / seats / table chat."""
 import re
+from pathlib import Path
 
 import pytest
 
@@ -165,18 +166,28 @@ def test_presence_needs_login_and_json_header(app):
 def test_people_see_each_other_with_their_characters(app):
     boss, _ = login(app, "boss", "correct horse")
     sam, _ = login(app, "Sam", "sam-password-1")
-    beat(boss, x=1, z=2, room="hall", char="captain", skin=2, colour="#7fe0b4")
-    j = beat(sam, x=3, z=4, room="hall", char="android", colour="#ff7a7a")
+    beat(boss, x=1, z=2, room="hall", char="uniform", skin=2, colour="#7fe0b4", hairstyle="afro", hat="captain", glasses="shades", top="#AABBCC", build=2)
+    j = beat(sam, x=3, z=4, room="hall", char="robot", colour="#ff7a7a")
     assert [p["name"] for p in j["people"]] == ["boss"]
     them = j["people"][0]
-    assert them["char"] == "captain" and them["skin"] == 2 and them["colour"] == "#7fe0b4" and them["owner"] is True
+    assert them["char"] == "uniform" and them["skin"] == 2 and them["colour"] == "#7fe0b4" and them["owner"] is True
+    assert (them["hairstyle"], them["hat"], them["glasses"], them["top"], them["build"]) == ("afro", "captain", "shades", "#aabbcc", 2)
     j = beat(boss)
-    assert j["people"][0]["name"] == "Sam" and j["people"][0]["char"] == "android"
+    assert j["people"][0]["name"] == "Sam" and j["people"][0]["char"] == "robot"
 
 
 def test_bad_presence_values_are_cleaned():
-    look = people.clean_look({"char": "<script>", "skin": 99, "colour": "red;"})
-    assert look == {"char": None, "skin": people.SKINS - 1, "hair": 0, "colour": "#c9a25a"}
+    look = people.clean_look({"char": "<script>", "skin": 99, "colour": "red;", "hat": "crown", "top": "url(x)", "build": -4, "extra": "x"})
+    assert look["char"] is None and look["skin"] == people.SKINS - 1 and look["colour"] == "#c9a25a"
+    assert look["hat"] == "none" and look["top"] == "#16161b" and look["build"] == 0 and "extra" not in look
+    assert set(look) == set(people.LOOK_KEYS)
+
+
+def test_frontend_and_server_offer_the_same_parts():
+    js = (Path(__file__).resolve().parents[1] / "paragi_hq/frontend/avatar.js").read_text()
+    for key, allowed in people.CHOICES.items():
+        block = re.search(key + r": \[(.*?)\],\n", js).group(1)
+        assert tuple(re.findall(r"\['(\w+)'", block)) == allowed, key
 
 
 def test_head_of_the_table_is_kept_for_the_owner(app):
