@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}Admins · Paragi Ltd{% endblock %}
+{% block body_class %}login-page admins-page{% endblock %}
+{% block body %}
+<div class="login-bg" aria-hidden="true"></div>
+<main class="login-wrap">
+  <section class="login-card admins-card">
+    <img class="login-logo" src="{{ url_for('static', filename='img/paragi-lockup.png') }}" alt="Paragi Ltd">
+    <p class="login-sub">Admin logins · only you can see this page</p>
+
+    {% if new_value is not none %}
+    <div class="adm-step" role="status">
+      <b>{{ done }} One more step:</b>
+      <ol>
+        <li>Copy the value below.</li>
+        <li>In Render, open the service, then <em>Environment</em>.</li>
+        <li>Set <code>PARAGI_USERS</code> to it (add the variable if it isn't there) and save. Render restarts in about a minute.</li>
+      </ol>
+      <textarea class="adm-value" id="adm-value" readonly rows="3" aria-label="New value for PARAGI_USERS">{{ new_value }}</textarea>
+      <button type="button" class="btn-chrome adm-copy" data-copy="adm-value">Copy value</button>
+      <p class="adm-note">Passwords are stored as salted hashes, never as typed. {% if not new_value %}The value is empty: delete <code>PARAGI_USERS</code> in Render instead.{% endif %}</p>
+    </div>
+    {% endif %}
+
+    <h3 class="adm-h">Who can log in</h3>
+    <ul class="adm-list">
+      <li><span><b>{{ owner }}</b><small>You · everything</small></span></li>
+      {% for u in users %}
+      <li><span><b>{{ u.name }}</b><small>{{ 'Admin · everything, money included' if u.access == 'full' else 'Admin · palace, meetings and projects, no money' }}</small></span>
+        <form method="post"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="remove"><input type="hidden" name="name" value="{{ u.name }}"><button class="adm-x" type="submit" aria-label="Remove {{ u.name }}">Remove</button></form></li>
+      {% else %}
+      <li class="adm-empty">No other admins yet.</li>
+      {% endfor %}
+    </ul>
+
+    <h3 class="adm-h">Add an admin</h3>
+    {% if error %}<p class="login-error" role="alert">{{ error }}</p>{% endif %}
+    <form method="post" class="adm-form" autocomplete="off">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="action" value="add">
+      <label for="name">Login name</label>
+      <input id="name" name="name" value="{{ form.name }}" maxlength="24" required>
+      <label for="password">Password (at least 10 characters)</label>
+      <input id="password" name="password" type="password" minlength="10" autocomplete="new-password" required>
+      <fieldset class="adm-access"><legend>What they can see</legend>
+        <label><input type="radio" name="access" value="team" {{ 'checked' if form.access != 'full' }}> Palace, meetings and projects. Money figures hidden.</label>
+        <label><input type="radio" name="access" value="full" {{ 'checked' if form.access == 'full' }}> Everything, money included.</label>
+      </fieldset>
+      <button class="btn-chrome" type="submit">Make the login</button>
+    </form>
+    <p class="adm-note">There's no sign-up page: only logins you make here work. Each person picks their own character the first time they walk into the Palace.</p>
+    <a class="adm-back" href="{{ url_for('hq.page') if has_blueprint('hq') else url_for('dashboard') }}">‹ Back to HQ</a>
+  </section>
+</main>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='admins.js') }}" defer></script>{% endblock %}

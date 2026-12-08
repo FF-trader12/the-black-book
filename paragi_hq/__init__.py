@@ -22,7 +22,12 @@ import time
 
 import requests
 
-from . import brain, github_live, markets
+from . import brain, github_live, markets, people
+
+try:
+    from paragi import accounts
+except ImportError:  # HQ on its own
+    accounts = None
 
 HERE = Path(__file__).resolve().parent
 bp = Blueprint("hq", __name__, url_prefix="/hq", template_folder="templates",
@@ -33,6 +38,31 @@ STALE_AFTER_HOURS = 48
 
 def is_admin():
     return session.get("admin") is True
+
+
+def me():
+    """The signed-in admin: {name, role}. Sessions from before multi-admin logins are the owner's."""
+    owner = accounts.owner_name() if accounts else "admin"
+    return {"name": session.get("user") or owner, "role": session.get("role") or "owner"}
+
+
+def sees_money():
+    return me()["role"] in ("owner", "full")
+
+
+_store = None
+
+
+def store():
+    global _store
+    if _store is None:
+        _store = current_app.config.get("PRESENCE_STORE") or people.Store()
+    return _store
+
+
+def json_post_ok():
+    # JSON-only POSTs: a cross-site form can't send application/json, and the session cookie is SameSite=Lax.
+    return request.is_json and request.headers.get("X-Requested-With") == "paragi"
 
 
 def admin_required(api=False):
@@ -165,19 +195,22 @@ def page():
         return render_template("hq_gate.html", has_login=has_login, standby=bool(request.args.get("standby")),
                                error=LOGIN_ERRORS.get(request.args.get("err", ""))), 200
     vf = current_app.view_functions
-    links = {"summary": url_for("api_summary") if "api_summary" in vf else "", "money": url_for("money") if "money" in vf else ""}
+    money_ok = sees_money()
+    links = {"summary": url_for("api_summary") if "api_summary" in vf and money_ok else "",
+             "money": url_for("money") if "money" in vf and money_ok else "",
+             "admins": url_for("admins") if "admins" in vf and me()["role"] == "owner" else ""}
     if request.args.get("view") == "palace":
-        return render_template("hq_palace.html", demo=demo_on(), links=links)
+        return render_template("hq_palace.html", demo=demo_on(), links=links, me=me())
     if request.args.get("classic"):
         return render_template("hq.html", locked=False, demo=demo_on())
-    return render_template("hq_lab.html", demo=demo_on(), links=links)
+    return render_template("hq_lab.html", demo=demo_on(), links=links, me=me())
 
 
 @bp.route("/api/map")
 @admin_required(api=True)
 def api_map():
     data = with_freshness(load_snapshot())
-    if demo_on():
+    if demo_on() or not sees_money():  # logins without money access get every figure masked
         data = demo_copy(data)
     data["brain"] = brain.status()
     return jsonify(data)
@@ -194,6 +227,46 @@ def api_github():
 def api_markets():
     """Live prices (free, keyless sources). ?charts=1 adds candles for the Trading Den wall."""
     return jsonify(markets.snapshot(charts=request.args.get("charts") == "1"))
+
+
+@bp.route("/api/me")
+@admin_required(api=True)
+def api_me():
+    m = me()
+    return jsonify(name=m["name"], role=m["role"], owner=m["role"] == "owner", money=sees_money(),
+                   characters=list(people.CHARACTERS), skins=people.SKINS)
+
+
+@bp.route("/api/presence", methods=["POST"])
+@admin_required(api=True)
+def api_presence():
+    """Heartbeat from the Palace (about once a second): where I am, my character, which table I'm sitting at.
+    Answers with everyone else who is in the Palace and the seat I was given."""
+    if not json_post_ok():
+        return jsonify(error="bad request"), 400
+    m = me()
+    body = request.get_json(silent=True) or {}
+    if body.get("leave"):
+        people.leave(store(), m["name"].lower())
+        return jsonify(ok=True)
+    return jsonify(people.heartbeat(store(), m["name"].lower(), m["name"], m["role"], body))
+
+
+@bp.route("/api/chat", methods=["GET", "POST"])
+@admin_required(api=True)
+def api_chat():
+    """The meeting table chat, shared by everyone signed in. Clears after 24 hours or a server restart."""
+    if request.method == "POST":
+        if not json_post_ok():
+            return jsonify(error="bad request"), 400
+        msg = people.say(store(), me()["name"], (request.get_json(silent=True) or {}).get("text"))
+        if not msg:
+            return jsonify(error="empty"), 400
+    try:
+        after = max(0, int(request.args.get("after", "0")))
+    except ValueError:
+        after = 0
+    return jsonify(people.chat_since(store(), after))
 
 
 @bp.route("/api/ask", methods=["POST"])

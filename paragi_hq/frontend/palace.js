@@ -12,6 +12,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import { makeCasino } from './games.js';
+import { makePeople } from './people.js';
 
 const body = document.body;
 const DEMO = !!body.dataset.demo;
@@ -723,6 +724,7 @@ function stepFly(dt) {
 // ---------------------------------------------------------------- UI
 let DATA = null; const PROJ = [];
 const fmt = (s) => String(s == null ? '' : s);
+function toast(msg) { const w = $('#pl-toasts'); if (!w) return; const t = el('div', 'pl-toast', msg); w.append(t); requestAnimationFrame(() => t.classList.add('on')); setTimeout(() => { t.classList.remove('on'); setTimeout(() => t.remove(), 600); }, 4200); while (w.children.length > 4) w.firstChild.remove(); }
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
 function showTitle(k) { const r = R[k] || (k === 'grounds' ? { name: 'The Grounds', sub: 'Paragi Palace' } : null); if (!r) return; const t = $('#pl-title'); t.querySelector('b').textContent = r.name; t.querySelector('small').textContent = r.sub; t.classList.remove('on'); void t.offsetWidth; t.classList.add('on'); document.querySelectorAll('#pl-rooms button').forEach((b) => b.classList.toggle('here', b.dataset.go === k)); }
 function onArrive() { body.classList.add('arrived'); }
@@ -789,29 +791,47 @@ function keyWalk(dt) {
 }
 
 // ---------------------------------------------------------------- sit down: the casino in the lounge, meetings in the den and boardroom
-let casino = null, seated = null;
+let casino = null, seated = null, people = null;
 const SEATS = {
   casino: () => ({ pos: [R.lounge.x + 3, 1.32, R.lounge.z + 2.5], look: [R.lounge.x + 3, .75, R.lounge.z - .4], room: 'lounge' }),
   roulette: () => ({ pos: [R.lounge.x + 8.5, 1.4, R.lounge.z - 2.6], look: [R.lounge.x + 8.1, .85, R.lounge.z - 4.8], room: 'lounge' }),
   'meet-trade': () => ({ pos: MEET.trade.seat, look: MEET.trade.look, room: 'trade' }),
   'meet-board': () => ({ pos: MEET.board.seat, look: MEET.board.look, room: 'board' }),
 };
-function sit(kind) {
+// boardroom seats: 0 is the head of the table (kept for the owner), 1-12 the side chairs; the Trading Den has one seat
+function seatPose(table, i) {
+  if (table === 'trade') return { x: MEET.trade.seat[0], y: 0, z: MEET.trade.seat[2] - .25, ry: Math.PI };
+  const r = R.board; if (!i) return { x: r.x, y: 0, z: r.z - 6.05, ry: 0 };
+  const k = Math.floor((i - 1) / 2), s = (i - 1) % 2 ? 1 : -1; return { x: r.x + s * 2.05, y: 0, z: r.z - 4.2 + k * 1.68, ry: -s * Math.PI / 2 };
+}
+function seatView(table, i) {
+  if (table === 'trade' || !i) return SEATS[table === 'trade' ? 'meet-trade' : 'meet-board']();
+  const p = seatPose(table, i); return { pos: [p.x, 1.32, p.z], look: [R.board.x, 1.25, p.z + (p.z < R.board.z ? 1.2 : -1.2)], room: 'board' };
+}
+let seatAt = null;
+async function sit(kind) {
   if (!$('#pl-meet') || !$('#pl-casino')) return;
-  const sd = SEATS[kind](); closePanel(); const view = { pos: new THREE.Vector3(...sd.pos), look: new THREE.Vector3(...sd.look) };
+  let sd = SEATS[kind](); closePanel();
+  const table = kind === 'meet-board' ? 'board' : kind === 'meet-trade' ? 'trade' : null;
+  if (table && people && people.ready) {
+    const seat = await people.claim(table);
+    if (!seat) { toast(table === 'trade' ? 'Someone is already in that seat. Try the Boardroom.' : 'Every seat at the table is taken.'); return; }
+    seatAt = seat; sd = seatView(seat[0], seat[1]);
+  }
+  const view = { pos: new THREE.Vector3(...sd.pos), look: new THREE.Vector3(...sd.look) };
   const here = regionAt(camera.position);
-  const after = () => { seated = kind; body.classList.add('seated'); if (kind === 'casino' || kind === 'roulette') casino.open(kind === 'roulette' ? 'roulette' : 'blackjack'); else openMeeting(kind === 'meet-trade' ? 'The Trading Den' : 'The Boardroom'); };
+  const after = () => { seated = kind; body.classList.add('seated'); if (kind === 'casino' || kind === 'roulette') casino.open(kind === 'roulette' ? 'roulette' : 'blackjack'); else openMeeting(kind === 'meet-trade' ? 'The Trading Den' : 'The Boardroom', table); };
   if (here === sd.room) { const c = new THREE.CatmullRomCurve3([camera.position.clone(), view.pos]); cam.fly = { curve: c, t: 0, dur: Math.max(.9, c.getLength() / 4), look: view.look, yaw0: cam.yaw, pitch0: cam.pitch, k: sd.room, then: after }; }
   else { routeTo(sd.room, view); cam.fly.then = after; }
 }
-function stand() { seated = null; body.classList.remove('seated'); casino && casino.close(); closeMeeting(); }
-function actionFor(k) { return k === 'lounge' ? [['casino', '♠ Sit at the blackjack table'], ['roulette', '◉ Play roulette']] : k === 'trade' ? [['meet-trade', '☰ Sit down for a meeting']] : k === 'board' ? [['meet-board', '☰ Take your seat at the head of the table']] : []; }
+function stand() { seated = null; seatAt = null; body.classList.remove('seated'); casino && casino.close(); closeMeeting(); people && people.release(); }
+function actionFor(k) { return k === 'lounge' ? [['casino', '♠ Sit at the blackjack table'], ['roulette', '◉ Play roulette']] : k === 'trade' ? [['meet-trade', '☰ Sit down for a meeting']] : k === 'board' ? [['meet-board', people && !people.isOwner ? '☰ Take a seat at the table' : '☰ Take your seat at the head of the table']] : []; }
 let actRoom = null;
 function updateAction() { const k = cam.fly ? null : regionAt(camera.position); const key = k + '|' + !!seated; if (key === actRoom) return; actRoom = key; const w = $('#pl-act'); if (!w) return; w.textContent = ''; if (seated) return; actionFor(k).forEach(([kind, label]) => { const b = el('button', 'pl-btn pl-sit', label); b.type = 'button'; b.addEventListener('click', () => sit(kind)); w.append(b); }); }
 
 // the meeting board: what needs you, wins, next steps, and how each business stands. Read-only, from the snapshot.
 const NOTES_KEY = 'pl_meeting_notes';
-function openMeeting(roomName) {
+function openMeeting(roomName, table) {
   const m = $('#pl-meet'); m.textContent = ''; const pr = PROJ, ds = (DATA && DATA.districts) || [];
   const head = el('div', 'mt-head'); const t = el('div', 'mt-title'); t.append(el('small', null, roomName.toUpperCase() + ' · MEETING'), el('b', null, 'On the board today'));
   const when = el('div', 'mt-when', DATA ? `Snapshot ${new Date(DATA.snapshot).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${DATA.stale ? ' · ' + Math.round(DATA.age_hours / 24) + ' days old, may be out of date' : ''}` : 'No data loaded');
@@ -827,6 +847,7 @@ function openMeeting(roomName) {
   const c4 = col('4 · How each business stands', 'wide'); const tb = el('div', 'mt-table'); const hr = el('div', 'mt-tr th'); ['Business', 'Projects', 'Running', 'Testing', 'Needs you'].forEach((h2) => hr.append(el('span', null, h2))); tb.append(hr);
   ds.forEach((d) => { const ps = pr.filter((p) => p.district === d.id); const row = el('div', 'mt-tr'); const n = (s2) => ps.filter((p) => p.status === s2).length; [d.name, ps.length, n('run'), n('build'), n('needs')].forEach((v, i) => { const sp = el('span', i === 4 && v ? 'red' : '', String(v)); row.append(sp); }); tb.append(row); }); c4.append(tb);
   c4.append(el('p', 'mt-foot', (DATA && DATA.note) || 'Paper money and tests only. Nothing here is financial advice.'));
+  if (people && table) { const cp = col('', 'people'); grid.prepend(cp); people.mountTable(cp, table); }
   const c5 = col('Meeting notes', 'notes'); const ta = el('textarea', 'mt-notes'); ta.placeholder = 'Jot down decisions and actions. Saved in this browser only.'; try { ta.value = localStorage.getItem(NOTES_KEY) || ''; } catch { /* */ } ta.addEventListener('input', () => { try { localStorage.setItem(NOTES_KEY, ta.value); } catch { /* */ } }); c5.append(ta);
   m.classList.add('on'); m.setAttribute('aria-hidden', 'false');
 }
@@ -846,7 +867,7 @@ async function fillMoney(box) {
   if (body.dataset.money) { const a = el('a', 'mt-chip link', 'Open the money deck ›'); a.href = body.dataset.money; chips.append(a); }
   box.append(chips);
 }
-function closeMeeting() { const m = $('#pl-meet'); m.classList.remove('on'); m.setAttribute('aria-hidden', 'true'); }
+function closeMeeting() { people && people.unmountTable(); const m = $('#pl-meet'); m.classList.remove('on'); m.setAttribute('aria-hidden', 'true'); }
 function agendaCanvas(pr) {
   return canvas(1024, 600, (g, w, h) => { const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(14,20,26,.92)'); gr.addColorStop(1, 'rgba(6,8,12,.92)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); g.strokeStyle = '#c9a25a'; g.lineWidth = 4; g.strokeRect(8, 8, w - 16, h - 16);
     g.fillStyle = '#f3dfb0'; g.font = `500 54px ${SERIF}`; g.fillText('TODAY ON THE BOARD', 48, 86); g.fillStyle = 'rgba(201,162,90,.9)'; g.font = `500 22px ${MONO}`; g.fillText('SIT DOWN TO OPEN THE MEETING', 50, 124);
@@ -878,6 +899,9 @@ async function start() {
   flushInst(); buildMenu(groups); PROJ.push(...pr);
   if ($('#pl-meet')) { holoBoard(MEET.trade, pr); holoBoard(MEET.board, pr); }
   if ($('#pl-casino')) casino = makeCasino($('#pl-casino'), () => stand());
+  people = makePeople({ scene, camera, cam, regionAt, seatPose, el, body, toast, roomName: (k) => (R[k] && R[k].name) || (k === 'grounds' ? 'The Grounds' : ''), goTo: (p) => { if (seated) stand(); const k = p.room && (LOC[p.room] ? p.room : null); if (k) routeTo(k); } });
+  people.onSeat = (seat) => { if (!seated || !seatAt || (seat[0] === seatAt[0] && seat[1] === seatAt[1])) return; seatAt = seat; const v = seatView(seat[0], seat[1]); camera.position.set(...v.pos); setLook(camera.position, new THREE.Vector3(...v.look)); };
+  people.start();
   const rt = new THREE.WebGLRenderTarget(innerWidth, innerHeight, { type: THREE.HalfFloatType, samples: HIGH ? 4 : 2 });
   composer = new EffectComposer(renderer, rt); composer.addPass(new RenderPass(scene, camera));
   if (HIGH) { const ao = new GTAOPass(scene, camera, innerWidth, innerHeight); ao.blendIntensity = .65; ao.updateGtaoMaterial({ radius: .6, distanceExponent: 1.4, thickness: 1.2, scale: 1, samples: 12 }); ao.updatePdMaterial({ lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 12 }); composer.addPass(ao); AO = ao;
@@ -902,13 +926,14 @@ async function start() {
   let via = null; try { via = sessionStorage.getItem('pl_via'); sessionStorage.removeItem('pl_via'); } catch (e) { /* private mode */ }
   if (via === 'map' && !intro && !REDUCED) { body.classList.add('via-map'); const w = warp('gold', 90); setTimeout(() => w.off(1600), 1400); if (cam.fly) cam.fly.dur = 12; }
   body.classList.add('ready'); setTimeout(() => body.classList.add('in'), 60);
-  window.__palace = { go: routeTo, R, LOC, cam, camera, PROJ, open: openPanel, sit, stand, SEATS, skip: () => { if (cam.fly) cam.fly.t = .999; } };
+  window.__palace = { people: () => people, seatPose, go: routeTo, R, LOC, cam, camera, PROJ, open: openPanel, sit, stand, SEATS, skip: () => { if (cam.fly) cam.fly.t = .999; } };
   requestAnimationFrame(loop);
 }
 const clock = new THREE.Clock(); let paused = false, last = 0;
 function loop() {
   requestAnimationFrame(loop); if (document.hidden) return; const dt = Math.min(.05, clock.getDelta()), t = clock.elapsedTime;
-  if (cam.fly) stepFly(dt); keyWalk(dt); updateAction();
+  const p0 = camera.position.clone(); if (cam.fly) stepFly(dt); keyWalk(dt); updateAction(); cam.moving = p0.distanceToSquared(camera.position) > 1e-6;
+  if (people) people.tick(dt, t);
   camera.lookAt(camera.position.clone().add(lookVec()));
   if (!paused) anim.forEach((f) => f(t));
   if (GRADE) GRADE.uniforms.uT.value = (t * 60) % 1000; const here2 = regionAt(camera.position); MIRRORS.forEach((m) => { const r = m.userData.room; m.visible = here2 === (r === R.hall ? 'hall' : 'trade') || (here2 === 'pass' && Math.abs(camera.position.x - r.x) < r.w / 2 + 6) || (here2 === 'grounds' && r === R.hall && camera.position.z < 30); });
@@ -934,6 +959,8 @@ document.querySelectorAll('a[data-leave]').forEach((a) => a.addEventListener('cl
 $('#pl-skip') && $('#pl-skip').addEventListener('click', () => { if (cam.fly) cam.fly.t = .999; });
 document.querySelectorAll('[data-pl=fs]').forEach((b) => b.addEventListener('click', () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); }));
 document.querySelectorAll('[data-pl=pause]').forEach((b) => b.addEventListener('click', () => { paused = !paused; b.textContent = paused ? '▶ Play' : '❚❚ Pause'; }));
+document.querySelectorAll('[data-pl=char]').forEach((b) => b.addEventListener('click', () => { if (people && people.ready) people.openPicker(); else toast('Characters need the live server.'); }));
+document.querySelectorAll('[data-pl=who]').forEach((b) => b.addEventListener('click', () => people && people.toggleWho()));
 document.querySelectorAll('[data-pl=rooms]').forEach((b) => b.addEventListener('click', () => body.classList.toggle('menu-open')));
 function plMenu(on) { const m = $('#pl-menu'), b = $('[data-pl=menu]'); if (!m) return; on = on == null ? m.hidden : on; m.hidden = !on; if (b) b.setAttribute('aria-expanded', String(on)); }
 document.querySelectorAll('[data-pl=menu]').forEach((b) => b.addEventListener('click', () => plMenu()));

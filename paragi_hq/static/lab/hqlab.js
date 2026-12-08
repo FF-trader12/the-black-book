@@ -188,7 +188,7 @@
   function moneyPanel() {
     var P = sidePanel('money', '£', 'Money in and out', 'l'); if (!P) return;
     var api = body.dataset.summary, deck = body.dataset.money, pb = P.el.querySelector('.ho-pb');
-    if (!api) { pb.innerHTML = '<p class="ho-note">The money deck isn\'t installed on this server.</p>'; return; }
+    if (!api) { pb.innerHTML = '<p class="ho-note">Money figures aren\'t part of your login. Ask the owner if you need them.</p>'; return; }
     Promise.all([fetchJSON(api), body.dataset.markets ? fetchJSON(body.dataset.markets).catch(function () { return null; }) : null]).then(function (r) {
       var j = r[0], mk = r[1], cur0 = (j.businesses && j.businesses[0] && j.businesses[0].currency) || 'GBP', bs = j.businesses || [], t = j.totals || {}, tw = t.this_week || {}, lw = t.last_week || {};
       var live = bs.filter(function (b) { return b.status === 'live' || b.status === 'demo'; }).length;
