@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>Paragi Palace</title>
-<link rel="stylesheet" href="{{ url_for('hq.static', filename='palace/palace.css') }}?v=4">
+<link rel="stylesheet" href="{{ url_for('hq.static', filename='palace/palace.css') }}?v=5">
 </head>
 <body class="palace" data-api="{{ url_for('hq.api_map') }}" data-home="{{ url_for('hq.page') }}" data-markets="{{ url_for('hq.api_markets') }}" data-summary="{{ links.summary }}" data-money="{{ links.money }}" data-me="{{ url_for('hq.api_me') }}" data-presence="{{ url_for('hq.api_presence') }}" data-chat="{{ url_for('hq.api_chat') }}" data-demo="{{ '1' if demo else '' }}">
 <canvas id="pl-gl" aria-label="Paragi Palace, a 3D walk-through of every Paragi business"></canvas>
@@ -15,12 +15,15 @@
   <span class="pl-state"><i></i><span id="pl-state">LOADING</span></span><span class="pl-sp"></span>
   <span class="pl-clk" id="pl-clk">--:--:--</span>
   <button type="button" class="pl-btn pl-who" id="pl-who" data-pl="who" hidden aria-label="Who is in the palace"><i></i><b>1</b><span>&nbsp;here</span></button>
+  <button type="button" class="pl-btn pl-needs" data-pl="needs" hidden title="Fly to the next project that needs you">⚑ <b>0</b>&nbsp;need you</button>
+  <button type="button" class="pl-btn" data-pl="find" title="Find a room or a project (Ctrl K or /)" aria-label="Find a room or a project">⌕ Find</button>
   <button type="button" class="pl-btn pl-wide" data-pl="char" aria-label="Change your character">👤 {{ me.name }}</button>
   <button type="button" class="pl-btn pl-wide" data-pl="view" aria-pressed="false" title="Switch view (V)">◎ Third person</button>
   <button type="button" class="pl-btn pl-only-s" data-pl="rooms" aria-label="Rooms">⌂ Rooms</button>
   {% if links.admins %}<a class="pl-btn pl-wide" href="{{ links.admins }}" aria-label="Add or remove admin logins" title="Admin logins">👥</a>{% endif %}
   {% if links.money %}<a class="pl-btn pl-wide" href="{{ links.money }}" aria-label="Money in and out per business">£ Money</a>{% endif %}
   <a class="pl-btn" href="{{ url_for('hq.page') }}" aria-label="Back to space: return to the Paragi HQ map" data-leave>◇ Back to space</a>
+  <button type="button" class="pl-btn pl-wide" data-pl="quality" aria-label="Graphics quality">⚙ Auto</button>
   <button type="button" class="pl-btn" data-pl="fs" aria-label="Full screen">⛶ Full screen</button>
   <button type="button" class="pl-btn" data-pl="pause" aria-label="Pause motion">❚❚ Pause</button>
   <form class="pl-out" method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="from" value="lock"><button class="pl-btn" type="submit" aria-label="Lock HQ">🔒 Lock</button></form>
@@ -29,10 +32,13 @@
 </header>
 <nav class="pl-menu" id="pl-menu" hidden aria-label="Palace menu">
   <a href="{{ url_for('hq.page') }}" data-leave>◇ Back to space</a>
+  <button type="button" data-pl="find">⌕ Find a room or project</button>
+  <button type="button" data-pl="needs" hidden>⚑ <b>0</b>&nbsp;need you</button>
   <button type="button" data-pl="char">👤 My character</button>
   <button type="button" data-pl="view" aria-pressed="false">◎ Third person</button>
   {% if links.money %}<a href="{{ links.money }}">£ Money deck</a>{% endif %}
   {% if links.admins %}<a href="{{ links.admins }}">👥 Admin logins</a>{% endif %}
+  <button type="button" data-pl="quality">⚙ Auto</button>
   <button type="button" data-pl="fs">⛶ Full screen</button>
   <button type="button" data-pl="pause">❚❚ Pause</button>
   <form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf" value="{{ csrf_token() }}"><input type="hidden" name="from" value="lock"><button type="submit">🔒 Lock</button></form>
@@ -48,9 +54,9 @@
 <section id="pl-casino" class="pl-ov" aria-hidden="true" aria-label="Paragi Casino, play chips only"></section>
 <section id="pl-meet" class="pl-ov" aria-hidden="true" aria-label="Meeting board"></section>
 <canvas id="pl-map" aria-hidden="true"></canvas>
-<div class="pl-hint">Drag to look · W A S D or arrows to walk · Tap the floor to walk there · Tap a room or a project · V for third person</div>
+<div class="pl-hint">Drag to look · W A S D or arrows to walk · Tap the floor to walk there · Tap a room or a project · V for third person · / to find · P to puff a cigar · K to sip</div>
 <button type="button" id="pl-skip" class="pl-btn">Skip ›</button>
 <noscript><p>Paragi Palace needs JavaScript.</p></noscript>
-<script type="module" src="{{ url_for('hq.static', filename='palace/palace.js') }}?v=4"></script>
+<script type="module" src="{{ url_for('hq.static', filename='palace/palace.js') }}?v=5"></script>
 </body>
 </html>
