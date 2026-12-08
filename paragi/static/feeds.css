@@ -1,0 +1,17 @@
+/* Built-in business feeds: paper results and "where these numbers come from". Paper is always labelled, never shown as money. */
+.paper-tag { display: inline-block; font-size: 10.5px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase;
+  color: var(--ink-2); border: 1px dashed var(--ink-3); border-radius: 999px; padding: 1px 8px; margin-right: 8px; vertical-align: 1px; }
+h3 .paper-tag { margin-left: 8px; }
+.biz .paper-cell { color: var(--ink-2); }
+.biz .paper-cell .up { color: var(--up); font-weight: 600; }
+.biz .paper-cell .down { color: var(--down); font-weight: 600; }
+.src-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.src-list a { color: var(--ink); text-decoration: none; border-bottom: 1px solid var(--line-2); }
+.src-list a:hover { border-bottom-color: var(--ink-2); }
+.src-kind { font-size: 11px; color: var(--ink-3); border: 1px solid var(--line-2); border-radius: 999px; padding: 1px 8px; }
+.src-kind.real { color: var(--up); border-color: rgba(95,207,148,.35); }
+.src-kind.paper { border-style: dashed; }
+.src-note { flex-basis: 100%; color: var(--ink-3); font-size: 12.5px; }
+
+/* The "Sample data" banner was showing on real numbers: .notice set display:flex, which beat the hidden attribute. */
+[hidden], .notice[hidden] { display: none !important; }

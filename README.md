@@ -25,6 +25,27 @@ Money in and out, this week vs last, wins and losses, what needs the owner, and 
 | `HQ_MAP_URL` | Optional `https://` URL of a newer HQ `map.json` (for example a GitHub contents URL on a data branch). Re-read every 10 minutes; falls back to the last good copy, then the built-in file |
 | `HQ_MARKETS_OFF` | `1` turns off the live market prices |
 
+## Built-in business connectors
+
+A business with no `<BIZ>_FEED_URL` is read by the built-in connectors in `paragi/connectors.py` (read-only GETs, free sources, cached 5 minutes). Paper results (practice trades and bets) are always labelled **Paper** and are never put into money in, money out or the Paragi totals.
+
+| Business | Source | What it gives | Settings |
+|---|---|---|---|
+| FIBY | `https://fibytrades.com/proof/chain.json`, FIBY's public proof chain | Closed paper swing trades this week vs last (won, lost, result in R), plus spot and APEX paper activity. Closed records only; no open trades, levels or prices | On by default. `FIBY_PROOF_URL` to change, `FIBY_PROOF_OFF=1` to switch off |
+| Betting | `horse-racing/paper_bets.csv` in the private `FF-trader12/fiby-betting` repo | Settled paper bets this week vs last (paper £ on paper stakes). Flags the log when it stops being updated | Needs `GITHUB_TOKEN` with read-only Contents on `fiby-betting`. `BETTING_LOG_REPO`, `BETTING_LOG_PATH`, `BETTING_LOG_OFF=1` |
+| Any (Fiverr, Webly, real FIBY or Betting money) | `PARAGI_LEDGER_URL`: a CSV of real money | Money in and out per business, this week vs last, and 14 days | See below |
+
+**Money ledger.** Fiverr and Webly have no free API for earnings, so real money comes from a small CSV the owner (or a business's own Claude task) adds a row to for each sale or cost:
+
+```csv
+date,business,money_in,money_out,note
+2026-12-08,fiverr,85.00,,Logo order (after Fiverr's 20%)
+2026-12-08,webly,349,,Starter site, Bakery
+2026-12-09,webly,,12,Hosting
+```
+
+`business` is `fiby`, `betting`, `webly` or `fiverr`. Keep the file in a **private** repo (this repo is public) and set `PARAGI_LEDGER_URL` to its GitHub API address, for example `https://api.github.com/repos/FF-trader12/paragi-ledger/contents/money.csv`; the read-only `GITHUB_TOKEN` is sent only to GitHub. If nobody adds a row for 8 days (`PARAGI_LEDGER_STALE_DAYS`), every business on it shows as *Stale* rather than as a quiet week.
+
 ## Feed format
 
 Each business exposes one JSON document. Every field is optional; anything missing shows as missing.
@@ -39,9 +60,12 @@ Each business exposes one JSON document. Every field is optional; anything missi
   "wins": ["Gold swing model beat buy-and-hold"],
   "losses": ["Spot model flat for 5 days"],
   "needs_owner": ["Review Leverage Lab results before Friday"],
-  "links": [ { "label": "fibytrades.com", "url": "https://fibytrades.com" } ]
+  "links": [ { "label": "fibytrades.com", "url": "https://fibytrades.com" } ],
+  "paper": { "unit": "R", "this_week": { "pnl": 2.8, "trades": 5, "wins": 3, "losses": 2 }, "last_week": { "pnl": 1.8, "trades": 4 } }
 }
 ```
+
+`paper` is optional and is for practice results only (`unit` is `R` or `GBP`); it is shown with a Paper label and never counted as money.
 
 Only these fields are read. Links must be `https://`.
 
