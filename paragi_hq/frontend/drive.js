@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { EDGE, TRACK_W } from './estate.js';
 import { buildCar, MODELS, PAINTS } from './cars.js';
 import { makeWorkshop, decodeKit } from './workshop.js';
+import { makeJet, buildJet } from './jet.js';
 
 const L_WB = 2.69; // wheelbase
 const GEARS = [0, 17, 29, 41, 54, 67, 81, 99]; // top speed of each gear (m/s), scaled by the model
@@ -59,6 +60,8 @@ export function makeDrive(ctx, estate) {
   const glass = () => { if (car) car.userData.car.shell.children.forEach((m) => { if (m.userData.part === 'glass') m.visible = camMode !== 'cockpit'; }); };
   const shop = makeWorkshop({ el, toast, camera, TOUCH, cam, body, meName: ctx.meName, orbitYaw: () => orbit.yaw, onSwap: (neu) => { car = neu; FL.owner = null; FL.t = 0; }, onClose: () => { glass(); snapCam(); } }, estate);
   const shopKey = () => shop.toggle(car, Math.abs(st.vF));
+  // the private jet at Paragi Aviation
+  const jet = makeJet({ camera, cam, keys, body, toast, el, EYE, SMALL: ctx.SMALL, REDUCED: ctx.REDUCED, fov0: ctx.fov0, soundOn: () => sound.on, nearCar: () => nearCar || car, onFly: (on) => { if (on) loadSound(); ctx.onDrive(on); } }, estate);
   shop.onShopBtn(shopKey);
   function camLabel() { bCam.textContent = { chase: '◎ Chase view', far: '◎ Far view', cockpit: '◉ Cockpit' }[camMode] + K('C'); }
   function cycleCam() { const o = ['chase', 'cockpit', 'far']; camMode = o[(o.indexOf(camMode) + 1) % o.length]; try { localStorage.setItem(CAM_KEY, camMode); } catch { /* */ } camLabel(); if (car) car.userData.car.shell.children.forEach((m) => { if (m.userData.part === 'glass') m.visible = camMode !== 'cockpit'; }); }
@@ -142,6 +145,7 @@ export function makeDrive(ctx, estate) {
   // ------------------------------------------------ input
   addEventListener('keydown', (e) => {
     if (e.target.closest && e.target.closest('input,textarea')) return; const k = e.key.toLowerCase();
+    if (jet.flying) { if (k === 'm') setSound(!sound.on); return; }
     if (k === 'u' && !e.metaKey && !e.ctrlKey && shopKey()) { e.preventDefault(); return; }
     if (k === 'escape' && shop.open) { shop.close(); return; }
     if (shop.open && !car) return;
@@ -183,6 +187,7 @@ export function makeDrive(ctx, estate) {
     if (Math.abs(st.x) < 62 && st.z > -40 && st.z < 70) return { grip: .95, drag: .1, tn }; // the palace court and paving
     if (Math.abs(st.x) < 6 && st.z > 60 && st.z < 300) return { grip: 1, drag: 0, tn }; // the drive
     if (Math.abs(st.x - estate.GARAGE.x) < 22 && Math.abs(st.z - estate.GARAGE.z) < 14) return { grip: 1, drag: 0, tn };
+    if (estate.onAirfield(st.x, st.z)) return { grip: 1, drag: 0, tn }; // the runway and apron
     if (Math.abs(st.x - estate.WORKSHOP.x + 4) < 16 && Math.abs(st.z - estate.WORKSHOP.z) < 9) return { grip: 1, drag: 0, tn }; // the workshop and its apron
     return { grip: .62, drag: 2.2, tn, grass: true };
   }
@@ -347,22 +352,24 @@ export function makeDrive(ctx, estate) {
     const list = ctx.othersCars ? ctx.othersCars() : []; ghostT -= dt;
     if (ghostT <= 0) { ghostT = .5; const seen = new Set();
       list.forEach(({ name, car: c }) => { const key = name.toLowerCase(); seen.add(key); let gh = ghosts.get(key); const sig = c.m + '|' + c.p + '|' + (c.k || '');
-        if (!gh || gh.sig !== sig) { if (gh) estate.root.remove(gh.obj); const mi = Math.max(0, MODELS.findIndex((m) => m.id === c.m)), pi = Math.max(0, PAINTS.findIndex((q) => q.name === c.p)); const obj = buildCar({ model: mi, paint: pi, env: scene.environment, lite: true, up: decodeKit(c.k) }); obj.position.set(c.x, 0, c.z); obj.rotation.y = c.h; estate.root.add(obj); gh = { obj, sig, to: c }; ghosts.set(key, gh); }
+        if (c.m === 'jet' && (!gh || gh.sig !== 'jet')) { if (gh) estate.root.remove(gh.obj); const obj = buildJet({ env: scene.environment, logo: estate.logoImg, lite: true }); obj.userData.jet.stair.visible = false; obj.position.set(c.x, c.y || 0, c.z); obj.rotation.y = c.h; estate.root.add(obj); gh = { obj, sig: 'jet', to: c }; ghosts.set(key, gh); }
+        else if (c.m !== 'jet' && (!gh || gh.sig !== sig)) { if (gh) estate.root.remove(gh.obj); const mi = Math.max(0, MODELS.findIndex((m) => m.id === c.m)), pi = Math.max(0, PAINTS.findIndex((q) => q.name === c.p)); const obj = buildCar({ model: mi, paint: pi, env: scene.environment, lite: true, up: decodeKit(c.k) }); obj.position.set(c.x, 0, c.z); obj.rotation.y = c.h; estate.root.add(obj); gh = { obj, sig, to: c }; ghosts.set(key, gh); }
         gh.to = c; });
       for (const [k, gh] of ghosts) if (!seen.has(k)) { estate.root.remove(gh.obj); ghosts.delete(k); } }
     const kk = 1 - Math.exp(-dt * 6);
-    for (const gh of ghosts.values()) { const o = gh.obj, c = gh.to; o.position.x += (c.x - o.position.x) * kk; o.position.z += (c.z - o.position.z) * kk; let d = c.h - o.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); o.rotation.y += d * kk; o.userData.car.wheels.forEach((w) => { w.spin.rotation.x += c.v / w.r * dt; }); }
+    for (const gh of ghosts.values()) { const o = gh.obj, c = gh.to; o.position.x += (c.x - o.position.x) * kk; o.position.z += (c.z - o.position.z) * kk; let d = c.h - o.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); o.rotation.y += d * kk; if (o.userData.jet) { o.position.y += ((c.y || 0) - o.position.y) * kk; const b = o.userData.jet.body; b.rotation.set(-(c.a || 0), 0, c.b || 0, 'YXZ'); o.userData.jet.gear.visible = (c.y || 0) < 40; continue; } o.userData.car.wheels.forEach((w) => { w.spin.rotation.x += c.v / w.r * dt; }); }
   }
 
   return {
-    get driving() { return !!car; }, shop, get cam() { return camMode; },
+    get driving() { return !!car || jet.flying; }, shop, jet, get cam() { return camMode; },
     // the driver's window sill (right-hand drive), for a cigar seen from the chase camera
     cigarSpot(out) { if (!car) return null; return car.userData.car.shell.localToWorld(out.set(-.95, 1.0, -.2)); }, heading() { return st.h; }, enter, exit, goGarage, st, place(x, z, h) { st.x = x; st.z = z; st.h = h; st.vF = st.vL = st.yaw = 0; st.rel = null; st.ti = null; snapCam(); },
     // where other people should see me: the driver's seat
-    presence() { if (!car) return null; const info = car.userData.car; return { car: { m: info.model.id, p: info.paint.name, x: +st.x.toFixed(2), z: +st.z.toFixed(2), h: +st.h.toFixed(3), v: +st.vF.toFixed(1), k: shop.kit(car) } }; },
-    seatPos() { return car ? { x: st.x, y: 0, z: st.z } : null; },
+    presence() { if (jet.flying) return jet.presence(); if (!car) return null; const info = car.userData.car; return { car: { m: info.model.id, p: info.paint.name, x: +st.x.toFixed(2), z: +st.z.toFixed(2), h: +st.h.toFixed(3), v: +st.vF.toFixed(1), k: shop.kit(car) } }; },
+    seatPos() { return jet.flying ? { x: jet.st.x, y: jet.st.y, z: jet.st.z } : car ? { x: st.x, y: 0, z: st.z } : null; },
     tick(dt) {
       if (estate.built) ghostTick(dt);
+      if (jet.tick(dt, performance.now() / 1000, !car && !shop.open)) return true;
       if (shop.tick(dt, car, car ? Math.abs(st.vF) : 0)) { if (car) { st.vF = st.vL = st.yaw = 0; soundTick(0); } return true; }
       if (!car) { nearTick(dt); return false; }
       const thr = physics(dt); pose(dt); flameTick(dt, thr); lightsTick(keys.s || keys.arrowdown || touch.brake); camTick(dt); hudTick(dt); soundTick(thr);
