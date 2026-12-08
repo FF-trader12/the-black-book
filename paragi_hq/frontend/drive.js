@@ -106,7 +106,7 @@ export function makeDrive(ctx, estate) {
     toast(`You're in the ${info.model.name}. ${TOUCH ? 'Use the pedals and arrows on screen.' : 'W to go, S to brake, A and D to steer, Space to drift, C for the cockpit, F to get out.'}`);
   }
   function exit() {
-    if (!car) return; const c = car; car = null; horn(false);
+    if (!car) return; const c = car; car = null; horn(false); FL.t = 0; FL.crackle = 0; if (FL.parts) { FL.parts.forEach((m) => { m.visible = false; }); FL.parts.glow.material.opacity = 0; } c.userData.car.tailMat.color.setRGB(1.6, .08, .05);
     // step out on the driver's side (right-hand drive)
     const sx = -Math.cos(c.rotation.y), sz = Math.sin(c.rotation.y);
     const px = c.position.x + sx * 1.9, pz = c.position.z + sz * 1.9;
@@ -168,11 +168,11 @@ export function makeDrive(ctx, estate) {
     const sIn = (keys.a || keys.arrowleft || touch.left ? 1 : 0) - (keys.d || keys.arrowright || touch.right ? 1 : 0);
     const sf = surface(); const v = st.vF, av = Math.abs(v), top = M.top * (sf.grass ? .55 : 1);
     // steering: less lock at speed, eases in and out
-    const lock = .58 / (1 + av / 20); st.steer += (sIn * lock - st.steer) * Math.min(1, dt * (sIn ? 5 : 8));
+    const lock = .5 / (1 + av / 11) + .02; st.steer += (sIn * lock - st.steer) * Math.min(1, dt * (sIn ? (Math.sign(sIn) !== Math.sign(st.steer) && st.steer ? 6 : 2.4) : 6));
     // gears and revs
     const gTop = (g) => GEARS[g] * M.top / 97;
     if (v < -.5) { st.gear = -1; } else if (st.gear < 1) st.gear = 1;
-    if (st.gear >= 1) { st.rpm = 1000 + Math.min(1.05, av / gTop(st.gear)) * 7600; if (st.rpm > 8300 && st.gear < 7 && st.shift <= 0) { st.gear++; st.shift = .14; pop(.25, 900, .05); } else if (st.rpm < 4200 && st.gear > 1) st.gear--; }
+    if (st.gear >= 1) { st.rpm = 1000 + Math.min(1.05, av / gTop(st.gear)) * 7600; if (st.rpm > 8300 && st.gear < 7 && st.shift <= 0) { st.gear++; st.shift = .14; pop(.35, 700, .07); flame(.22, 1); } else if (st.rpm < 4200 && st.gear > 1) st.gear--; }
     else st.rpm = 1000 + Math.min(1, av / 12) * 4000;
     if (!thr && st.gear >= 1) st.rpm = Math.max(st.rpm, 950);
     if (av < .3 && thr) st.rpm = Math.min(8000, st.rpm + 4000 * dt);
@@ -191,7 +191,7 @@ export function makeDrive(ctx, estate) {
     // lateral: tyres pull the car back into line; the handbrake lets go of the back
     const grip = (hb ? 1.4 : 8.5) * (M.grip || 1) * sf.grip;
     const yawTarget = st.vF * Math.tan(st.steer) / L_WB;
-    st.yaw += (yawTarget * (hb ? 1.6 : 1) - st.yaw) * Math.min(1, dt * (hb ? 3 : 10) * sf.grip);
+    st.yaw += (yawTarget * (hb ? 1.6 : 1) - st.yaw) * Math.min(1, dt * (hb ? 3 : 6) * sf.grip);
     const vL0 = st.vL; st.vL *= Math.exp(-grip * dt);
     // turning moves the velocity sideways relative to the car (that's what lets it slide)
     st.vL -= st.vF * st.yaw * dt * (hb ? .65 : .12);
@@ -218,6 +218,31 @@ export function makeDrive(ctx, estate) {
   }
 
   // ------------------------------------------------ show the car where the physics put it
+  // ------------------------------------------------ exhaust flames: a bang on every upshift, crackle when you lift off at high revs
+  const FL = { t: 0, pow: 0, crackle: 0, lastThr: 0, parts: null, owner: null };
+  const flameTex = (() => { const c = document.createElement('canvas'); c.width = 64; c.height = 128; const g = c.getContext('2d'); const gr = g.createRadialGradient(32, 20, 2, 32, 40, 60); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.18, 'rgba(160,200,255,.95)'); gr.addColorStop(.35, 'rgba(255,170,60,.9)'); gr.addColorStop(.7, 'rgba(255,70,10,.45)'); gr.addColorStop(1, 'rgba(255,40,0,0)'); g.fillStyle = gr; g.beginPath(); g.ellipse(32, 52, 22, 52, 0, 0, Math.PI * 2); g.fill(); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t; })();
+  function flameParts(c) {
+    if (FL.owner === c) return FL.parts; if (FL.parts) FL.parts.forEach((m) => m.parent && m.parent.remove(m));
+    const info = c.userData.car, mat = new THREE.MeshBasicMaterial({ map: flameTex, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide, toneMapped: false });
+    FL.parts = []; info.exhausts.forEach((p) => { for (let k = 0; k < 2; k++) { const m = new THREE.Mesh(new THREE.PlaneGeometry(.26, .8), mat); m.geometry.translate(0, -.4, 0); m.rotation.x = Math.PI / 2; m.rotation.y = k * Math.PI / 2; m.position.copy(p); m.visible = false; m.userData.dyn = 1; info.shell.add(m); FL.parts.push(m); } });
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: flameTex, color: 0xffa040, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0 })); glow.position.copy(info.exhausts[0]).setX(0).add(new THREE.Vector3(0, 0, -.25)); glow.scale.set(.9, .9, 1); glow.userData.dyn = 1; info.shell.add(glow); FL.parts.glow = glow;
+    FL.owner = c; return FL.parts;
+  }
+  function flame(dur, pow) { FL.t = Math.max(FL.t, dur); FL.pow = Math.max(FL.pow, pow); }
+  function flameTick(dt, thr) {
+    if (FL.lastThr && !thr && st.rpm > 5200) { FL.crackle = 1.2; flame(.18, 1); pop(.4, 500, .09); }
+    FL.lastThr = thr;
+    if (FL.crackle > 0) { FL.crackle -= dt; if (!thr && Math.random() < dt * 9) { flame(.06 + Math.random() * .08, .5 + Math.random() * .5); pop(.12 + Math.random() * .25, 350 + Math.random() * 500, .05); } if (thr) FL.crackle = 0; }
+    const parts = flameParts(car); FL.t -= dt; const on = FL.t > 0, k = on ? FL.pow * (.7 + Math.random() * .5) : 0;
+    parts.forEach((m) => { m.visible = on; if (on) m.scale.set(.8 + k * .5, .6 + k * (1 + Math.random() * .6), 1); });
+    parts.glow.material.opacity = on ? .4 * k : 0;
+    if (!on) FL.pow = 0;
+  }
+  function lightsTick(brk) {
+    const info = car.userData.car; const b = brk && st.vF > .5 ? 3.2 : 1.3;
+    info.tailMat.color.setRGB(b, .05 * b, .03 * b); info.tails.forEach((sp) => { sp.material.opacity = brk && st.vF > .5 ? .9 : .35; sp.scale.setScalar(brk ? .8 : .5); });
+  }
+
   function pose(dt) {
     const c = car, info = c.userData.car;
     c.position.set(st.x, 0, st.z); c.rotation.y = st.h;
@@ -310,7 +335,7 @@ export function makeDrive(ctx, estate) {
     tick(dt) {
       if (estate.built) ghostTick(dt);
       if (!car) { nearTick(dt); return false; }
-      const thr = physics(dt); pose(dt); camTick(dt); hudTick(dt); soundTick(thr);
+      const thr = physics(dt); pose(dt); flameTick(dt, thr); lightsTick(keys.s || keys.arrowdown || touch.brake); camTick(dt); hudTick(dt); soundTick(thr);
       return true;
     },
   };
