@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex,nofollow">
 <title>Paragi Palace</title>
-<link rel="stylesheet" href="{{ url_for('hq.static', filename='palace/palace.css') }}?v=5">
+<link rel="stylesheet" href="{{ url_for('hq.static', filename='palace/palace.css') }}?v=6">
 <link rel="stylesheet" href="{{ url_for('hq.static', filename='palace/drive.css') }}?v=2">
 </head>
 <body class="palace" data-api="{{ url_for('hq.api_map') }}" data-home="{{ url_for('hq.page') }}" data-markets="{{ url_for('hq.api_markets') }}" data-summary="{{ links.summary }}" data-money="{{ links.money }}" data-me="{{ url_for('hq.api_me') }}" data-presence="{{ url_for('hq.api_presence') }}" data-chat="{{ url_for('hq.api_chat') }}" data-demo="{{ '1' if demo else '' }}">
@@ -58,6 +58,6 @@
 <div class="pl-hint">Drag to look · W A S D or arrows to walk · Tap the floor to walk there · Tap a room or a project · V for third person · / to find · P for a cigar anywhere (hold to puff) · K for a whisky (press to sip)</div>
 <button type="button" id="pl-skip" class="pl-btn">Skip ›</button>
 <noscript><p>Paragi Palace needs JavaScript.</p></noscript>
-<script type="module" src="{{ url_for('hq.static', filename='palace/palace.js') }}?v=5"></script>
+<script type="module" src="{{ url_for('hq.static', filename='palace/palace.js') }}?v=6"></script>
 </body>
 </html>
