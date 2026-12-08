@@ -15,6 +15,7 @@ Money in and out, this week vs last, wins and losses, what needs the owner, and 
 |---|---|
 | `ADMIN_USERNAME` | Login name (default `admin`) |
 | `ADMIN_PASSWORD` or `ADMIN_PASSWORD_HASH` | Login password (there is no default; login stays off until set) |
+| `PARAGI_USERS` | Extra admin logins, made on the owner's **Admins** page (`/admins`). Each is `name|access|password-hash`; `access` is `team` (palace, meetings and projects, money hidden) or `full` (everything). Passwords are only stored hashed |
 | `SECRET_KEY` | Long random string; Render can generate it |
 | `<BIZ>_FEED_URL` | HTTPS URL of a business's JSON feed (`FIBY`, `BETTING`, `WEBLY`, `FIVERR`) |
 | `<BIZ>_FEED_TOKEN` | Optional read-only token, sent as `Authorization: Bearer …` |
@@ -80,3 +81,9 @@ money or a setting.
 - **AI brain:** not connected yet. `paragi_hq/brain.py` is the placeholder; the search bar searches the map meanwhile.
 - **Front end:** `paragi_hq/frontend/*.js` bundled with three.js into `paragi_hq/static/hq.js` by
   `paragi_hq/frontend/build.sh` (no CDNs, to fit the strict CSP). Commit the rebuilt bundle.
+
+## More admins and meetings in the Palace
+
+The owner (`ADMIN_USERNAME`) can add more admin logins from **👥 Admins** in HQ or the Palace (`/admins`). The page hashes the password and shows the new `PARAGI_USERS` value to paste into Render (it lives in the host settings so it survives redeploys; nothing is saved on the server's disk). There is no sign-up page. Each login is set per person to `team` (money figures masked, no money deck) or `full`. Removing someone, or changing what they see, takes effect on their next click.
+
+In the Palace each person picks a character (saved on their device), sees everyone else walking about with name tags, and can sit at the Boardroom table together. The head of the table is kept for the owner. Sitting down opens the meeting board with who is at the table and a shared **Table talk** chat. Presence and chat live in a small file in the temp folder shared by the gunicorn workers: people drop off 12 seconds after they leave, and chat clears after 24 hours or a restart. All of it is behind the login.
