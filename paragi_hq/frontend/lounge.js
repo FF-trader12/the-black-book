@@ -131,7 +131,8 @@ export function buildCasinoLounge(K, projects) {
     const pitch = Math.atan2(_v.z, -_v.y), alpha = Math.acos(clamp01((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d))), bend = Math.PI - Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2))));
     arm.sh.rotation.x = lerp(arm.sh.rotation.x, -(pitch - alpha), w); arm.sh.rotation.z = lerp(arm.sh.rotation.z, side, w); arm.sh.rotation.y = 0; arm.el.rotation.x = lerp(arm.el.rotation.x, -bend, w);
   }
-  const handPos = (av, i, out = V()) => { const h = av.userData.hand(i); h.updateWorldMatrix(true, false); return out.setFromMatrixPosition(h.matrixWorld).add(V(0, -.04, 0).applyQuaternion(h.getWorldQuaternion(new THREE.Quaternion()))); };
+  const handOf = (av) => { if (!av.userData.hand) av.userData.hand = (i) => av.userData.arms[i].el.children.find((c) => c.isGroup); return av.userData.hand; }; // your own character is built without the helper
+  const handPos = (av, i, out = V()) => { const h = handOf(av)(i); h.updateWorldMatrix(true, false); return out.setFromMatrixPosition(h.matrixWorld).add(V(0, -.04, 0).applyQuaternion(h.getWorldQuaternion(new THREE.Quaternion()))); };
   const headPos = (av, out = V()) => { const h = av.userData.head; h.updateWorldMatrix(true, false); return out.setFromMatrixPosition(h.matrixWorld); };
   const fwdOf = (av) => V(Math.sin(av.rotation.y), 0, Math.cos(av.rotation.y));
   const STAFF = [];
@@ -558,6 +559,7 @@ export function buildCasinoLounge(K, projects) {
   }
   // lighting it properly: choose, cut the cap, toast the foot with the torch while turning it, a few gentle puffs
   async function lightCigar(spec) {
+    if (view.car || (view.third && view.av)) return quickLight(spec);
     if (ME.cigar) putOut(true); const cg = makeCigar(spec); scene.add(cg); ME.cigar = cg; ME.phase = 'light'; ME.pose = 0; ui(); const st0 = cg.userData.st;
     const inView = (P, obj) => { camPose(P, _p, _q); obj.position.copy(_p); obj.quaternion.copy(_q); };
     await play(.6, (k) => { inView(mixPose({ p: V(.3, -.35, -.5), r: new THREE.Euler(0, 1.2, 0) }, P_LOOK, ease(k)), cg); });
@@ -585,9 +587,19 @@ export function buildCasinoLounge(K, projects) {
   async function lightAnywhere() {
     if (ME.cigar && ME.phase !== 'none') return;
     const spec = lastSpec || CIGARS[0];
-    if (!view.car) { toast('Lighting a ' + spec.name.split(' ')[0] + '. The humidor in the Smokers\' Lounge has others.'); return lightCigar(spec); }
-    const cg = makeCigar(spec); scene.add(cg); ME.cigar = cg; const st0 = cg.userData.st; st0.cut = true; st0.lit = true; st0.heat = .9; ME.phase = 'lit'; ME.pose = 0; cg.userData.layout(); ui();
-    toast('One hand on the wheel, one on the ' + spec.name.split(' ')[0] + '. Hold P to puff.'); await wait(.4); await puffOnce(.8);
+    if (!view.car && !(view.third && view.av)) toast('Lighting a ' + spec.name.split(' ')[0] + '. The humidor in the Smokers\' Lounge has others.');
+    return lightCigar(spec);
+  }
+  // in the car or in third person the close-up would fill the screen, so light it in the hand: a quick flick of the torch
+  async function quickLight(spec) {
+    if (ME.cigar) putOut(true); const cg = makeCigar(spec); scene.add(cg); ME.cigar = cg; const st0 = cg.userData.st; st0.cut = true; ME.phase = 'lit'; ME.pose = 0; st0.heat = 0; cg.userData.layout(); ui();
+    toast(view.car ? 'One hand on the wheel, one on the ' + spec.name.split(' ')[0] + '. Hold P to puff.' : 'Lighting up the ' + spec.name.split(' ')[0] + '. Hold P to puff.');
+    const footP = V(); torch.visible = !view.car || view.car.cockpit;
+    await play(1.4, (k) => { footP.set(0, 0, -(spec.len - st0.burnt) - .02).applyQuaternion(cg.quaternion).add(cg.position); torch.position.copy(footP).add(V(0, -.045, 0)); torch.quaternion.identity();
+      if (k > .25) { st0.lit = true; st0.heat = Math.max(st0.heat, clamp01((k - .25) / .6) * .8); } cg.userData.layout(); emberL.color.setRGB(.5, .65, 1); emberL.intensity = 1; emberL.position.copy(footP);
+      if (Math.random() < .4) emit(footP.clone(), V(0, .1, 0), { life: 2, s0: .01, grow: .08, a: .18, buoy: .15, drag: .8 }); });
+    torch.visible = false; emberL.color.setRGB(1, .45, .15); st0.lit = true;
+    await wait(.3); await puffOnce(.8);
   }
   async function puffOnce(len) { ME.drawing = true; ME.drawT = 0; await wait(len + .45); ME.drawing = false; }
   function puff(on) { if (!ME.cigar || ME.phase !== 'lit') return; if (on && !ME.drawing) { ME.drawing = true; ME.drawT = 0; } if (!on && ME.drawing) ME.drawing = false; }
