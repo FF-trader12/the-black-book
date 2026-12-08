@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 
 import requests
 
+from . import connectors
 from .config import BUSINESSES
 
 FEED_TIMEOUT_SECONDS = 6
@@ -166,6 +167,7 @@ def clean_feed(raw, now=None):
         "losses": _texts(raw.get("losses")),
         "needs_owner": _texts(raw.get("needs_owner")),
         "links": raw.get("links") if isinstance(raw.get("links"), list) else [],
+        "paper": _paper(raw.get("paper")),
     }
 
 
@@ -179,6 +181,7 @@ def _empty(biz, status, reason):
         "status": status, "reason": reason, "as_of": None, "age_hours": None, "currency": "GBP",
         "this_week": _week({}), "last_week": _week({}), "daily": [],
         "wins": [], "losses": [], "needs_owner": [], "links": business_links(biz),
+        "paper": None, "sources": [],
     }
 
 
@@ -189,7 +192,7 @@ def load_business(biz, now=None, getter=None):
 
     url = _safe_url(os.getenv(f"{biz.env}_FEED_URL", ""))
     if not url:
-        return _empty(biz, MISSING, "No data source connected yet")
+        return from_connectors(biz, now, getter)
 
     headers = {"Accept": "application/json", "User-Agent": "paragi-dashboard/1.0"}
     token = os.getenv(f"{biz.env}_FEED_TOKEN", "").strip()
@@ -218,6 +221,78 @@ def load_business(biz, now=None, getter=None):
         out["age_hours"] = round(age.total_seconds() / 3600, 1)
         if age > stale_after():
             out["status"], out["reason"] = STALE, f"Last update {_ago(age)}"
+    return out
+
+
+def _paper(v):
+    """Paper results (paper trades / paper bets). Kept apart from real money: never in money in/out or the totals."""
+    if not isinstance(v, dict) or v.get("unit") not in ("R", "GBP"):
+        return None
+
+    def wk(w):
+        w = w if isinstance(w, dict) else {}
+        return {"pnl": _num(w.get("pnl")), "trades": _num(w.get("trades")), "wins": _num(w.get("wins")), "losses": _num(w.get("losses"))}
+
+    daily = []
+    for r in (v.get("daily") if isinstance(v.get("daily"), list) else [])[-MAX_DAYS:]:
+        if isinstance(r, dict) and isinstance(r.get("date"), str):
+            daily.append({"date": r["date"][:10], "pnl": _num(r.get("pnl"))})
+    return {"unit": v["unit"], "this_week": wk(v.get("this_week")), "last_week": wk(v.get("last_week")), "daily": daily,
+            "last_closed": _text(v.get("last_closed"))}
+
+
+def from_connectors(biz, now, getter=None):
+    """No feed URL: use the built-in read-only connectors (FIBY proof chain, Betting paper log, money ledger)."""
+    parts = connectors.gather(biz.id, now, getter)
+    ok = [p for p in parts if "error" not in p]
+    errs = [p for p in parts if "error" in p]
+    srcs = [{"name": _text(p["source"].get("name")), "kind": p["source"].get("kind"), "status": ERROR if "error" in p else LIVE,
+             "note": _text(p.get("error") or p["source"].get("note")), "url": _safe_url(p["source"].get("url"))} for p in parts]
+    if not ok:
+        if errs:
+            out = _empty(biz, ERROR, " · ".join(f"{s['name']}: {s['note']}" for s in srcs))
+        else:
+            out = _empty(biz, MISSING, "No data source connected yet")
+        out["sources"] = srcs
+        return out
+
+    out = _empty(biz, LIVE, "")
+    out["sources"] = srcs
+    for p in ok:
+        if "this_week" in p:                                   # real money (ledger)
+            out["this_week"], out["last_week"] = _week(p["this_week"]), _week(p["last_week"])
+            out["daily"] = _daily(p.get("daily"))
+        if p.get("paper") and not out["paper"]:
+            out["paper"] = _paper(p["paper"])
+        for key in ("wins", "losses", "needs_owner"):
+            out[key] = (out[key] + _texts(p.get(key)))[:MAX_LIST_ITEMS]
+    paper = out["paper"]
+    if paper:
+        for wk in ("this_week", "last_week"):
+            out[wk]["wins"], out[wk]["losses"] = paper[wk]["wins"], paper[wk]["losses"]
+    out["links"] = business_links(biz, [l for p in ok for l in p.get("links") or []])
+
+    # Freshness: every part must be fresh. The oldest part decides, each against its own limit.
+    worst, worst_reason = None, ""
+    for p, s in zip(ok, [s for s in srcs if s["status"] == LIVE]):
+        as_of = _parse_time(p.get("as_of"))
+        if not as_of:
+            out["status"], out["reason"] = STALE, f"{s['name']} didn't say when its numbers are from"
+            continue
+        if worst is None or as_of < worst:
+            worst = as_of
+        limit = timedelta(hours=p["stale_after_hours"]) if p.get("stale_after_hours") else stale_after()
+        if now - as_of > limit and out["status"] == LIVE:
+            out["status"], worst_reason = STALE, f"{s['name']}: last update {_ago(now - as_of)}"
+    if worst:
+        out["as_of"] = worst.isoformat()
+        out["age_hours"] = round((now - worst).total_seconds() / 3600, 1)
+    if worst_reason:
+        out["reason"] = worst_reason
+    if errs and out["status"] == LIVE:
+        out["reason"] = "Some sources failed: " + " · ".join(f"{s['name']}" for s in srcs if s["status"] == ERROR)
+    elif paper and out["this_week"]["net"] is None and out["status"] == LIVE:
+        out["reason"] = "Paper results only, no real money tracked yet"
     return out
 
 
@@ -268,6 +343,7 @@ def summary(now=None, use_cache=True, getter=None):
 def clear_cache():
     with _cache_lock:
         _cache.update(at=0.0, data=None)
+    connectors.clear_cache()
 
 
 # --------------------------------------------------------------------------- #

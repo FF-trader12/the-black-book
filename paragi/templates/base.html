@@ -8,6 +8,7 @@
   <title>{% block title %}Paragi Ltd{% endblock %}</title>
   <link rel="icon" type="image/png" href="{{ url_for('static', filename='img/paragi-mark.png') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='paragi.css') }}?v=3">
+  <link rel="stylesheet" href="{{ url_for('static', filename='feeds.css') }}?v=1">
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <canvas id="fx" aria-hidden="true"></canvas>

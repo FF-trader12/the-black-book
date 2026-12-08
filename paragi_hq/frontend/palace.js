@@ -714,7 +714,7 @@ async function fillVault() {
 function openBrief() {
   const m = $('#pl-meet'); m.textContent = ''; const pr = PROJ, ds = (DATA && DATA.districts) || [];
   const head = el('div', 'mt-head'); const t = el('div', 'mt-title'); t.append(el('small', null, "THE OWNER'S STUDY · TODAY"), el('b', null, "Today's brief"));
-  const when = el('div', 'mt-when', DATA ? `Snapshot ${hhmm(DATA.snapshot)}${DATA.stale ? ' · ' + Math.round(DATA.age_hours / 24) + ' days old, may be out of date' : ''}` : 'No data loaded');
+  const when = el('div', 'mt-when', DATA ? `Snapshot ${hhmm(DATA.snapshot)}${DATA.freshness && DATA.freshness.level !== 'ok' ? ' · ' + DATA.freshness.label.toLowerCase() : DATA.stale ? ' · ' + Math.round(DATA.age_hours / 24) + ' days old, may be out of date' : ''}` : 'No data loaded');
   const x = el('button', 'cz-x', seated ? 'Stand up ×' : 'Close ×'); x.type = 'button'; x.addEventListener('click', () => { if (seated) stand(); else closeMeeting(); }); head.append(t, when, x); m.append(head);
   const mf = el('div', 'mt-money'); mf.append(el('p', 'mt-foot', 'Money this week: loading…')); m.append(mf); fillMoney(mf);
   const grid = el('div', 'mt-grid'); m.append(grid);
@@ -1304,8 +1304,8 @@ async function start() {
     fragmentShader: 'uniform sampler2D tDiffuse;uniform float uT;uniform float uV;varying vec2 vUv;float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}void main(){vec4 c=texture2D(tDiffuse,vUv);vec3 col=c.rgb;float l=dot(col,vec3(.2126,.7152,.0722));col=mix(vec3(l),col,1.08);col*=vec3(1.03,1.0,.95);col=mix(col,col*col*(3.-2.*col),.18);vec2 d=vUv-.5;float v=1.-dot(d,d)*uV;col*=v;col+=(h(vUv*vec2(1920.,1080.)+uT)-.5)*.018;gl_FragColor=vec4(col,c.a);}' });
   composer.addPass(GRADE);
   resize(); addEventListener('resize', resize);
-  { const days = DATA ? Math.round(DATA.age_hours / 24) : 0, stEl = $('.pl-state'); $('#pl-state').textContent = DATA ? (DATA.stale ? `DATA ${days} ${days === 1 ? 'DAY' : 'DAYS'} OLD` : 'LIVE SNAPSHOT') : 'NO DATA';
-    if (stEl) { stEl.classList.toggle('stale', !DATA || !!DATA.stale || !!DATA.source_error); stEl.classList.toggle('old', !DATA || (DATA.stale && days >= 7)); if (DATA) stEl.title = 'Project map snapshot ' + hhmm(DATA.snapshot) + (DATA.stale ? ', older than 48 hours, so it may be out of date.' : '') + (DATA.source_error ? ' ' + DATA.source_error : ''); } }
+  { const days = DATA ? Math.round(DATA.age_hours / 24) : 0, fr = (DATA && DATA.freshness) || {}, stEl = $('.pl-state'); $('#pl-state').textContent = DATA ? ((innerWidth < 700 && fr.short) || fr.label || (DATA.stale ? `DATA ${days} ${days === 1 ? 'DAY' : 'DAYS'} OLD` : 'LIVE SNAPSHOT')) : 'NO DATA';
+    if (stEl) { stEl.classList.toggle('stale', !DATA || !!DATA.stale || !!DATA.source_error); stEl.classList.toggle('old', !DATA || fr.level === 'error' || fr.level === 'late' || (DATA.stale && days >= 7)); if (DATA) stEl.title = fr.detail || ('Project map snapshot ' + hhmm(DATA.snapshot)); } }
   // arrival: up the drive, through the doors, into the hall
   const intro = new URL(location.href).searchParams.get('at');
   camera.position.set(0, 3.2, 150); setLook(camera.position, new THREE.Vector3(0, 9, 15));

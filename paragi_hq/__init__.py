@@ -103,8 +103,25 @@ def _fetch_map(url):
     r = requests.get(url, headers=headers, timeout=8)
     r.raise_for_status()
     data = r.json()
-    if not isinstance(data, dict) or not isinstance(data.get("projects"), list) or not data.get("snapshot"):
+    validate_map(data)
+    return data
+
+
+def validate_map(data):
+    """Raises ValueError unless this looks like a whole Paragi HQ map (so a half-written refresh never replaces a good one)."""
+    if not isinstance(data, dict) or not _parse_ts(data.get("snapshot")):
         raise ValueError("not a Paragi HQ map")
+    dists, projs = data.get("districts"), data.get("projects")
+    if not isinstance(dists, list) or not dists or not isinstance(projs, list) or len(projs) < 3:
+        raise ValueError("map has no districts or projects")
+    ids = {d.get("id") for d in dists if isinstance(d, dict)}
+    for p in projs:
+        if not isinstance(p, dict) or not p.get("id") or not p.get("name") or p.get("district") not in ids:
+            raise ValueError("map project is missing its id, name or district")
+        if p.get("status") not in ("needs", "run", "build", "idle") or not isinstance(p.get("children", []), list):
+            raise ValueError("map project has an unknown status")
+    if data.get("checked_at") is not None and not _parse_ts(data["checked_at"]):
+        raise ValueError("bad checked_at")
     return data
 
 
@@ -124,7 +141,7 @@ def load_snapshot(now=None):
             return json.loads(json.dumps(_map_cache["data"]))
     try:
         data = _fetch_map(url)
-    except (requests.RequestException, ValueError) as e:
+    except (requests.RequestException, ValueError, KeyError) as e:
         with _map_lock:
             good = _map_cache["data"] if _map_cache["url"] == url else None
         data = json.loads(json.dumps(good)) if good else _bundled_snapshot()
@@ -159,12 +176,68 @@ def demo_copy(data):
     return out
 
 
+CHECK_LATE_HOURS = 36  # the refresh runs daily; a miss of more than half a day is flagged
+
+
+def _parse_ts(v):
+    try:
+        return datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except (TypeError, ValueError):
+        return None
+
+
+def _days(h):
+    d = max(0, round(h / 24))
+    return f"{d} day" if d == 1 else f"{d} days"
+
+
+def _ago(h):
+    if h < 1:
+        return "just now" if h < 0.1 else f"{round(h * 60)} min ago"
+    if h < 36:
+        return f"{round(h)}h ago"
+    return _days(h) + " ago"
+
+
 def with_freshness(data, now=None):
+    """Adds age_hours, stale and a ready-to-show freshness block.
+
+    Two clocks: `snapshot` is when the Paragi Command Centre itself was last updated, and `checked_at` is when the
+    scheduled refresh last read it successfully. So HQ can tell "the refresh is broken" apart from "the source is old".
+    freshness.level: ok (fresh), stale (source old but refresh working), late (refresh missed), error (refresh failed
+    right now), off (no auto-refresh set up). Every level but ok also sets stale=True.
+    """
     now = now or datetime.now(timezone.utc)
-    snap = datetime.fromisoformat(data["snapshot"].replace("Z", "+00:00"))
+    snap = _parse_ts(data.get("snapshot")) or now
     age_h = (now - snap).total_seconds() / 3600
     data["age_hours"] = round(age_h, 1)
-    data["stale"] = age_h > STALE_AFTER_HOURS
+    checked = _parse_ts(data.get("checked_at"))
+    check_h = (now - checked).total_seconds() / 3600 if checked else None
+    data["check_age_hours"] = round(check_h, 1) if check_h is not None else None
+    when = f"{snap.day} {snap:%b %H:%M}"
+    src_old = age_h > STALE_AFTER_HOURS
+    src = f"The Command Centre was last updated {when} UTC ({_ago(age_h)})."
+    if data.get("source_error"):
+        level, label, short = "error", "MAP REFRESH FAILED", "REFRESH FAILED"
+        detail = data["source_error"] + " " + src
+    elif check_h is None:
+        level = "off" if src_old else "ok"
+        label = f"DATA {_days(age_h).upper()} OLD" if src_old else "LIVE"
+        short = label
+        detail = src + " Auto-refresh isn't switched on, so this is the copy built into the site."
+    elif check_h > CHECK_LATE_HOURS:
+        level, label, short = "late", f"REFRESH LATE · LAST {_ago(check_h).upper()}", "REFRESH LATE"
+        detail = f"The daily map refresh last worked {_ago(check_h)}, so it may have stopped. " + src
+    elif src_old:
+        level, label = "stale", f"CHECKED {_ago(check_h).upper()} · SOURCE {_days(age_h).upper()} OLD"
+        short = f"SOURCE {_days(age_h).upper()} OLD"
+        detail = (f"The refresh is working (last check {_ago(check_h)}), but the Command Centre itself hasn't been "
+                  f"updated since {when} UTC. Ask Paragi HQ to refresh the command centre.")
+    else:
+        level, label, short = "ok", f"LIVE · CHECKED {_ago(check_h).upper()}", "LIVE"
+        detail = f"Checked {_ago(check_h)}. " + src
+    data["stale"] = level != "ok"
+    data["freshness"] = {"level": level, "label": label, "short": short, "detail": detail}
     return data
 
 

@@ -113,8 +113,28 @@
       <circle cx="${X(rows.length - 1).toFixed(1)}" cy="${Y(vals[vals.length - 1]).toFixed(1)}" r="2.5" fill="#fff"/>${hits}</svg>`;
   }
   function spark(b) {
-    const rows = b.daily.filter((r) => r.money_in != null && r.money_out != null).map((r) => ({ date: r.date, v: r.money_in - r.money_out }));
-    return rows.length >= 2 ? miniLine(rows, b.name) : '<span class="flat">—</span>';
+    let rows = b.daily.filter((r) => r.money_in != null && r.money_out != null).map((r) => ({ date: r.date, v: r.money_in - r.money_out }));
+    let label = b.name;
+    if (rows.length < 2 && b.paper) {
+      // Paper only: running total of paper results, so the line shows the paper track's direction.
+      let run = 0;
+      rows = b.paper.daily.filter((r) => r.pnl != null).map((r) => ({ date: r.date, v: (run += r.pnl) }));
+      label = b.name + " paper results";
+    }
+    return rows.length >= 2 ? miniLine(rows, label) : '<span class="flat">—</span>';
+  }
+  // ---------- paper results (kept apart from real money) ----------
+  function paperVal(v, unit) {
+    if (v == null) return "—";
+    if (unit === "R") return (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(v).toFixed(2) + "R";
+    return signed(v, "GBP");
+  }
+  function paperCell(b) {
+    const p = b.paper, w = p.this_week;
+    const cls = w.pnl > 0 ? "up" : w.pnl < 0 ? "down" : "";
+    const what = p.unit === "R" ? "trades" : "bets";
+    return `<span class="paper-tag" title="Paper results: practice trades or bets, not real money. Never counted in the totals.">Paper</span>
+      <span class="${cls}">${esc(paperVal(w.pnl, p.unit))}</span> <span class="flat">this week · ${esc(w.trades ?? 0)} ${what}${p.unit === "GBP" ? " on paper stakes" : ""} · no real money tracked</span>`;
   }
 
   // ---------- business table ----------
@@ -135,9 +155,10 @@
         ${hasNums ? `<td class="r money c-in">${m(tw.money_in, cur)}</td><td class="r money c-out">${m(tw.money_out, cur)}</td><td class="r money c-net">${m(tw.net, cur, true)}</td>
           <td class="c-nums"><span><span class="lbl">In</span>${m(tw.money_in, cur)}</span><span><span class="lbl">Out</span>${m(tw.money_out, cur)}</span><span><span class="lbl">Net</span>${m(tw.net, cur, true)}</span></td>
           <td class="r c-delta">${delta(tw.net, lw.net, "net", cur).html.replace(' <span class="flat">vs last week</span>', "")}</td>`
+          : b.paper && connected(b) ? `<td class="reason c-delta paper-cell" colspan="4">${paperCell(b)}</td>`
           : `<td class="reason c-delta" colspan="4">${esc(b.reason || "No numbers yet")}</td>`}
         <td class="c-trend">${spark(b)}</td>
-        <td class="r c-wl">${connected(b) ? `${b.wins.length} / ${b.losses.length}` : '<span class="none">—</span>'}</td>
+        <td class="r c-wl">${connected(b) ? (tw.wins != null || tw.losses != null ? `${tw.wins ?? 0} / ${tw.losses ?? 0}` : `${b.wins.length} / ${b.losses.length}`) : '<span class="none">—</span>'}</td>
         <td class="r c-go"><span class="chev" aria-hidden="true">›</span></td>
       </tr>`;
     }).join("");
@@ -187,6 +208,29 @@
       <table class="compare" data-daily hidden><thead><tr><th>Day</th><th>In</th><th>Out</th><th>Net</th></tr></thead><tbody>${
         rows.slice().reverse().map((r) => `<tr><td>${esc(r.date)}</td><td>${esc(money(r.money_in, b.currency))}</td><td>${esc(money(r.money_out, b.currency))}</td><td>${esc(r.money_in != null && r.money_out != null ? signed(r.money_in - r.money_out, b.currency) : "—")}</td></tr>`).join("")}</tbody></table>`;
   }
+  function paperBlock(b) {
+    const p = b.paper;
+    if (!p) return "";
+    const tw = p.this_week, lw = p.last_week, n = (v) => (v == null ? "—" : v);
+    const what = p.unit === "R" ? "Closed trades" : "Settled bets";
+    return `<h3>Paper results <span class="paper-tag">Paper</span></h3>
+      <p class="d-note">Practice ${p.unit === "R" ? "trades, measured in R (risk units)" : "bets on paper stakes"}. Not real money, so never part of money in, out or the totals.</p>
+      <table class="compare"><thead><tr><th></th><th>This week</th><th>Last week</th></tr></thead><tbody>
+        <tr><td>Result</td><td>${esc(paperVal(tw.pnl, p.unit))}</td><td>${esc(paperVal(lw.pnl, p.unit))}</td></tr>
+        <tr><td>${what}</td><td>${esc(n(tw.trades))}</td><td>${esc(n(lw.trades))}</td></tr>
+        <tr><td>Won / lost</td><td>${esc(n(tw.wins))} / ${esc(n(tw.losses))}</td><td>${esc(n(lw.wins))} / ${esc(n(lw.losses))}</td></tr>
+      </tbody></table>
+      ${p.last_closed ? `<p class="d-note">Latest result: ${esc(/T/.test(p.last_closed) ? new Date(p.last_closed).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" }) + " UK time" : new Date(p.last_closed + "T12:00:00Z").toLocaleDateString("en-GB", { dateStyle: "medium" }))}</p>` : ""}`;
+  }
+  function sourcesBlock(b) {
+    if (!b.sources || !b.sources.length) return "";
+    const kind = { paper: "Paper", real: "Real money" };
+    return `<h3>Where these numbers come from</h3><ul class="d-list src-list">${b.sources.map((s) => `<li>
+      <span class="status ${s.status}"><span class="dot"></span>${esc((STATUS[s.status] || STATUS.missing).label)}</span>
+      ${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.name)} ↗</a>` : `<b>${esc(s.name)}</b>`}
+      ${kind[s.kind] ? `<span class="src-kind ${esc(s.kind)}">${kind[s.kind]}</span>` : ""}
+      ${s.note ? `<div class="src-note">${esc(s.note)}</div>` : ""}</li>`).join("")}</ul>`;
+  }
   function list(items, empty) { return `<ul class="d-list">${items.length ? items.map((t) => `<li>${esc(t)}</li>`).join("") : `<li class="empty">${empty}</li>`}</ul>`; }
 
   function openDrawer(id, push) {
@@ -198,7 +242,8 @@
     $("#drawer-body").innerHTML = `
       <h2 class="d-title" id="d-title">${esc(b.name)}</h2><div class="d-tag">${esc(b.tagline)}</div>
       <div class="d-meta">${statusChip(b)} ${b.as_of ? `Numbers from ${esc(new Date(b.as_of).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" }))} UK time` : ""}</div>
-      ${b.reason ? `<p class="d-note">${esc(b.reason)}${b.status === "missing" ? `. Set ${esc(b.id.toUpperCase())}_FEED_URL in Render to connect it.` : ""}</p>` : ""}
+      ${b.reason ? `<p class="d-note">${esc(b.reason)}${b.status === "missing" ? `. Add its rows to the money ledger (PARAGI_LEDGER_URL), or set ${esc(b.id.toUpperCase())}_FEED_URL in Render.` : ""}</p>` : ""}
+      ${paperBlock(b)}
       <h3>This week vs last</h3>
       <table class="compare"><thead><tr><th></th><th>This week</th><th>Last week</th><th>Change</th></tr></thead><tbody>
         ${row("Money in", "money_in")}${row("Money out", "money_out")}${row("Net", "net", true)}
@@ -208,6 +253,7 @@
       <h3>Needs you</h3>${list(b.needs_owner, "Nothing right now.")}
       <h3>Wins</h3>${list(b.wins, "None reported.")}
       <h3>Losses</h3>${list(b.losses, "None reported.")}
+      ${sourcesBlock(b)}
       <h3>Quick links</h3><div class="link-row">${b.links.length ? b.links.map((l) => `<a class="qlink" href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.label)} ↗</a>`).join("") : '<span class="qlink none">No links set yet</span>'}</div>`;
     $("#drawer").classList.add("open");
     $("#drawer").setAttribute("aria-hidden", "false");
