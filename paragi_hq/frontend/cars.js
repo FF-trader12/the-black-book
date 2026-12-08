@@ -144,14 +144,14 @@ function shared(env, logoImg) {
 }
 function paintMat(S, p) {
   if (S.paint.has(p.name)) return S.paint.get(p.name);
-  const m = new THREE.MeshPhysicalMaterial({ color: p.c, metalness: p.m, roughness: p.r, clearcoat: p.matte ? 0 : 1, clearcoatRoughness: .03, envMap: S.env, envMapIntensity: p.matte ? .5 : 1.25, ...(p.pearl ? { sheen: .6, sheenColor: new THREE.Color(0xc8e0ff), sheenRoughness: .3, iridescence: .25 } : {}) });
+  const m = new THREE.MeshPhysicalMaterial({ color: p.c, metalness: p.m, roughness: p.r, clearcoat: p.matte ? 0 : 1, clearcoatRoughness: .03, envMap: S.env, envMapIntensity: p.matte ? .6 : 1.8, ...(p.pearl ? { sheen: .6, sheenColor: new THREE.Color(0xc8e0ff), sheenRoughness: .3, iridescence: .25 } : {}) });
   S.paint.set(p.name, m); return m;
 }
 
 // ------------------------------------------------------------------ wheels (shared by every car)
 function wheelGeos(r, w) {
   const side = 1; // built on the +x side; the left wheels are mirrored by scale
-  const rimR = r * .66, hw = w / 2;
+  const rimR = r * .72, hw = w / 2;
   // tyre: a rounded profile turned about the axle
   const prof = [[rimR - .005, -hw + .02], [rimR + .02, -hw], [r - .03, -hw], [r - .006, -hw + .02], [r, -hw + .05], [r, hw - .05], [r - .006, hw - .02], [r - .03, hw], [rimR + .02, hw], [rimR - .005, hw - .02]];
   const tyre = new THREE.LatheGeometry(prof.map(([a, b]) => new THREE.Vector2(a, b)), 40); tyre.rotateZ(-Math.PI / 2);
@@ -257,7 +257,10 @@ export function buildCar(opts) {
     const hub = new THREE.CylinderGeometry(.055, .055, .04, 6); hub.rotateX(Math.PI / 2 - .35); hub.translate(-.34, .74, .12); G.carbon.push(hub);
     const cl = new THREE.PlaneGeometry(.32, .09); cl.rotateX(-.7); cl.translate(-.34, .82, .32); G.screen.push(cl);
   }
-  const mats = { body, under: S.m.under, carbon: S.m.carbon, trim: S.m.trim, mesh: S.m.mesh, glass: S.m.glass, louvre: S.m.louvre, lens: S.m.lens, head: S.m.head, tail: S.m.tail, amber: S.m.amber, chrome: S.m.chrome, exhaust: S.m.exhaust, seat: S.m.seat, alc: S.m.alcantara, screen: S.m.screen, plate: S.m.plate, logo: S.m.logo };
+  // black wheel-arch liners, so you never see into the body through the arches
+  for (const [wz, R] of ARCH) for (const sd of [-1, 1]) { const g = new THREE.CylinderGeometry(R - .01, R - .01, .42, 20, 1, true, -Math.PI / 2, Math.PI); g.rotateZ(Math.PI / 2); g.translate(sd * (WHEEL.track * mod.sx + .02), WHEEL.y, wz); G.under.push(g); }
+  const tailMat = S.m.tail.clone(); // its own, so the brake lights glow on this car only
+  const mats = { body, under: S.m.under, carbon: S.m.carbon, trim: S.m.trim, mesh: S.m.mesh, glass: S.m.glass, louvre: S.m.louvre, lens: S.m.lens, head: S.m.head, tail: tailMat, amber: S.m.amber, chrome: S.m.chrome, exhaust: S.m.exhaust, seat: S.m.seat, alc: S.m.alcantara, screen: S.m.screen, plate: S.m.plate, logo: S.m.logo };
   const car = new THREE.Group(); car.userData.dyn = 1; car.name = 'car';
   const shell = new THREE.Group(); shell.userData.dyn = 1; car.add(shell); // rolls and pitches over the wheels
   for (const [k, list] of Object.entries(G)) {
@@ -283,6 +286,12 @@ export function buildCar(opts) {
   }
   // a soft contact shadow, since moving cars don't get the baked sun shadow
   const sh = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 5.4), S.m.shadow); sh.rotation.x = -Math.PI / 2; sh.position.y = .015; sh.userData.dyn = 1; sh.renderOrder = 1; car.add(sh);
-  car.userData.car = { model, paint, wheels, shell, mats: { tail: shell.children.find((m) => m.userData.part === 'tail') } };
+  // glows round the lamps (one sprite each) and the exhaust tips for the flames
+  if (!S.glowTex) { const c = cv(64, 64, (g) => { const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32); gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(.25, 'rgba(255,255,255,.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 64, 64); }); S.glowTex = new THREE.CanvasTexture(c); }
+  const glowAt = (x, y, z, col, sc, op) => { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: S.glowTex, color: col, transparent: true, opacity: op, depthWrite: false, blending: THREE.AdditiveBlending })); sp.position.set(x, y, z); sp.scale.set(sc, sc, 1); sp.userData.dyn = 1; shell.add(sp); return sp; };
+  const hp = onPanel(4, 2.02, .2, mod, .03); const heads = [-1, 1].map((sd) => glowAt(sd * hp.x, hp.y, 2.05, 0xfff4e0, .55, .55));
+  const tails = [-1, 1].map((sd) => glowAt(sd * (tw - .18), PT[4][1] - .13, zT - .05, 0xff2a1a, .5, .35));
+  const exhausts = [-1, 1].map((sd) => new THREE.Vector3(sd * .11, PT[0][1] + .22, zT - .14));
+  car.userData.car = { model, paint, wheels, shell, mats: { tail: shell.children.find((m) => m.userData.part === 'tail') }, tailMat, heads, tails, exhausts };
   return car;
 }
