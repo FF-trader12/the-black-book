@@ -85,17 +85,87 @@ function makeTextures() {
   T.curtain.wrapS = THREE.RepeatWrapping;
 }
 
-// a chart screen: candlesticks with a moving average, as on a trading desk
-function chartCanvas(w, h, s, title) {
-  seed = s * 977 + 3; return canvas(w, h, (g) => {
-    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#07121a'); gr.addColorStop(1, '#03070a'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    g.strokeStyle = 'rgba(120,180,200,.08)'; for (let x = 0; x < w; x += w / 8) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y < h; y += h / 6) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
-    let p = h * .55; const n = 46, cw = w / n, ma = [];
-    for (let i = 0; i < n; i++) { const o = p, c = o + (rnd() - .52) * h * .09, hi = Math.min(o, c) - rnd() * h * .04, lo = Math.max(o, c) + rnd() * h * .04, up = c < o; g.strokeStyle = g.fillStyle = up ? '#3fe08f' : '#ff5a64'; g.beginPath(); g.moveTo(i * cw + cw / 2, hi); g.lineTo(i * cw + cw / 2, lo); g.stroke(); g.fillRect(i * cw + cw * .2, Math.min(o, c), cw * .6, Math.max(2, Math.abs(c - o))); p = Math.max(h * .2, Math.min(h * .85, c)); ma.push(p); }
-    g.strokeStyle = '#f1cd86'; g.lineWidth = 2; g.beginPath(); ma.forEach((v, i) => { const a = ma.slice(Math.max(0, i - 6), i + 1).reduce((s2, x) => s2 + x, 0) / Math.min(7, i + 1); i ? g.lineTo(i * cw + cw / 2, a) : g.moveTo(i * cw, a); }); g.stroke();
-    if (title) { g.fillStyle = 'rgba(0,0,0,.55)'; g.fillRect(0, 0, w, 34); g.fillStyle = '#e9edf5'; g.font = `500 20px ${MONO}`; g.fillText(title, 12, 24); }
-  });
+// ---------------------------------------------------------------- live market screens
+// Real prices only (server: /hq/api/markets, free keyless sources). No data means the screen says so: nothing is made up.
+let MK = null; const SCREENS = []; let TICKER = null;
+const WALL_SPEC = [
+  ['c', 'BTC', '1H'], ['c', 'BTC', '4H'], ['c', 'BTC', '1D'],
+  ['c', 'ETH', '1H'], ['c', 'ETH', '4H'], ['c', 'ETH', '1D'],
+  ['q', 'XAU'], ['c', 'PAXG', '4H'], ['q', 'XAG'],
+  ['c', 'SOL', '1H'], ['c', 'SOL', '4H'], ['c', 'SOL', '1D'],
+  ['f', 'GBPUSD'], ['f', 'GBPEUR'], ['c', 'PAXG', '1D'],
+  ['q', 'BTC'], ['q', 'ETH'], ['i'],
+];
+const NAMES = { BTC: 'BTC/USD', ETH: 'ETH/USD', SOL: 'SOL/USD', PAXG: 'PAXG/USD · GOLD TOKEN', XAU: 'GOLD · XAU/USD', XAG: 'SILVER · XAG/USD', GBPUSD: 'GBP/USD', GBPEUR: 'GBP/EUR' };
+async function loadMarkets() {
+  if (!body.dataset.markets || DEMO) return null;
+  try { const r = await fetch(body.dataset.markets + '?charts=1', { credentials: 'same-origin', headers: { Accept: 'application/json' } }); return r.ok ? await r.json() : null; } catch { return null; }
 }
+const quoteOf = (sym) => MK && (MK.quotes || []).find((q) => q.sym === sym);
+const chartOf = (sym, lbl) => MK && (MK.charts || []).find((c) => c.sym === sym && c.label === lbl);
+function fmtPx(v, cur) { const d = v >= 1000 ? 0 : v >= 10 ? 2 : 4; return (cur === 'USD' ? '$' : '') + v.toLocaleString('en-GB', { minimumFractionDigits: d, maximumFractionDigits: d }); }
+function hhmm(iso) { const t = Date.parse(iso); return t ? new Date(t).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : ''; }
+function screenBg(g, w, h) {
+  const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#07121a'); gr.addColorStop(1, '#03070a'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  g.strokeStyle = 'rgba(120,180,200,.07)'; g.lineWidth = 1; for (let x = 0; x < w; x += w / 8) { g.beginPath(); g.moveTo(x, 0); g.lineTo(x, h); g.stroke(); } for (let y = 0; y < h; y += h / 6) { g.beginPath(); g.moveTo(0, y); g.lineTo(w, y); g.stroke(); }
+}
+function screenHead(g, w, title, right, stale) {
+  const fs = Math.round(w / 26); g.fillStyle = 'rgba(0,0,0,.6)'; g.fillRect(0, 0, w, fs * 1.7); g.font = `500 ${fs}px ${MONO}`; g.textAlign = 'left'; g.fillStyle = '#e9edf5'; g.fillText(title, 12, fs * 1.2);
+  if (right) { g.textAlign = 'right'; g.fillStyle = stale ? '#f3c76b' : 'rgba(233,237,245,.55)'; g.fillText((stale ? 'STALE · ' : '') + right, w - 12, fs * 1.2); g.textAlign = 'left'; }
+}
+function noData(g, w, h, title, why) {
+  screenBg(g, w, h); if (title) screenHead(g, w, title);
+  g.textAlign = 'center'; g.fillStyle = 'rgba(233,237,245,.38)'; g.font = `600 ${Math.round(w / 14)}px ${MONO}`; g.fillText('NO LIVE DATA', w / 2, h / 2 + 4);
+  g.font = `400 ${Math.round(w / 30)}px ${MONO}`; g.fillStyle = 'rgba(233,237,245,.3)'; g.fillText(why || 'the price source didn\'t answer', w / 2, h / 2 + w / 13); g.textAlign = 'left';
+}
+function drawCandles(g, w, h, ch, small) {
+  screenBg(g, w, h); const cs = ch.candles.slice(-(small ? 34 : 48)); const top = small ? 10 : w / 26 * 1.7 + 12, bot = h - (small ? 10 : 30);
+  let lo = Infinity, hi = -Infinity; cs.forEach((c) => { lo = Math.min(lo, c[3]); hi = Math.max(hi, c[2]); }); const pad = (hi - lo) * .08 || hi * .01; lo -= pad; hi += pad;
+  const Y = (v) => bot - (v - lo) / (hi - lo) * (bot - top), cw = (w - (small ? 8 : 70)) / cs.length, ma = [];
+  cs.forEach((c, i) => { const [, o, hh, ll, cl] = c; const up = cl >= o; g.strokeStyle = g.fillStyle = up ? '#3fe08f' : '#ff5a64'; const x = 4 + i * cw + cw / 2; g.lineWidth = Math.max(1, cw * .12); g.beginPath(); g.moveTo(x, Y(hh)); g.lineTo(x, Y(ll)); g.stroke(); g.fillRect(4 + i * cw + cw * .18, Math.min(Y(o), Y(cl)), cw * .64, Math.max(1.5, Math.abs(Y(cl) - Y(o)))); ma.push(cl); });
+  g.strokeStyle = '#f1cd86'; g.lineWidth = 2; g.beginPath(); ma.forEach((v, i) => { const a = ma.slice(Math.max(0, i - 9), i + 1).reduce((s2, x) => s2 + x, 0) / Math.min(10, i + 1); const x = 4 + i * cw + cw / 2; i ? g.lineTo(x, Y(a)) : g.moveTo(x, Y(a)); }); g.stroke();
+  if (small) return;
+  const last = cs[cs.length - 1][4]; g.fillStyle = '#e9edf5'; g.font = `500 ${Math.round(w / 32)}px ${MONO}`; g.textAlign = 'right'; g.fillText(fmtPx(last, 'USD'), w - 8, Math.max(top + 14, Math.min(bot, Y(last) + 6))); g.textAlign = 'left';
+  g.fillStyle = 'rgba(233,237,245,.45)'; g.font = `400 ${Math.round(w / 38)}px ${MONO}`; g.fillText('Kraken · last candle ' + hhmm(ch.as_of), 10, h - 9);
+}
+function drawQuote(g, w, h, q, title) {
+  screenBg(g, w, h); screenHead(g, w, title, q.source, q.stale); g.textAlign = 'center';
+  g.fillStyle = '#f4efe6'; g.font = `600 ${Math.round(w / 7.5)}px ${MONO}`; g.fillText(fmtPx(q.price, q.currency), w / 2, h * .58);
+  if (q.change_pct != null) { const up = q.change_pct >= 0; g.fillStyle = up ? '#3fe08f' : '#ff5a64'; g.font = `500 ${Math.round(w / 16)}px ${MONO}`; g.fillText((up ? '▲ +' : '▼ ') + q.change_pct.toFixed(2) + '%  ' + (q.change_basis || ''), w / 2, h * .76); }
+  else { g.fillStyle = 'rgba(233,237,245,.4)'; g.font = `400 ${Math.round(w / 24)}px ${MONO}`; g.fillText('no daily change from this source', w / 2, h * .76); }
+  g.fillStyle = 'rgba(233,237,245,.45)'; g.font = `400 ${Math.round(w / 34)}px ${MONO}`; g.fillText('as of ' + hhmm(q.as_of), w / 2, h * .92); g.textAlign = 'left';
+}
+function drawFx(g, w, h, q, title) {
+  screenBg(g, w, h); screenHead(g, w, title + ' · DAILY', 'ECB', q.stale); const d = (q.daily || []).map((x) => x[1]); const top = w / 26 * 1.7 + 16, bot = h - 34;
+  if (d.length > 1) { let lo = Math.min(...d), hi = Math.max(...d); const pad = (hi - lo) * .15 || hi * .002; lo -= pad; hi += pad; const X = (i) => 14 + i / (d.length - 1) * (w * .5), Y = (v) => bot - (v - lo) / (hi - lo) * (bot - top);
+    g.strokeStyle = '#9fd0ff'; g.lineWidth = 3; g.beginPath(); d.forEach((v, i) => (i ? g.lineTo(X(i), Y(v)) : g.moveTo(X(i), Y(v)))); g.stroke(); g.fillStyle = '#9fd0ff'; g.beginPath(); g.arc(X(d.length - 1), Y(d[d.length - 1]), 5, 0, 7); g.fill(); }
+  g.textAlign = 'right'; g.fillStyle = '#f4efe6'; g.font = `600 ${Math.round(w / 11)}px ${MONO}`; g.fillText(q.price.toFixed(4), w - 14, h * .5);
+  if (q.change_pct != null) { const up = q.change_pct >= 0; g.fillStyle = up ? '#3fe08f' : '#ff5a64'; g.font = `500 ${Math.round(w / 20)}px ${MONO}`; g.fillText((up ? '▲ +' : '▼ ') + q.change_pct.toFixed(2) + '%', w - 14, h * .66); }
+  g.fillStyle = 'rgba(233,237,245,.45)'; g.font = `400 ${Math.round(w / 38)}px ${MONO}`; g.fillText('ECB reference rate · ' + (q.as_of || '').slice(0, 10), w - 14, h - 10); g.textAlign = 'left';
+}
+function drawInfo(g, w, h) {
+  screenBg(g, w, h); g.fillStyle = '#c9a25a'; g.font = `500 ${Math.round(w / 15)}px ${SERIF}`; g.fillText('LIVE PRICES', 18, h * .26);
+  g.font = `400 ${Math.round(w / 30)}px ${MONO}`; g.fillStyle = 'rgba(233,237,245,.75)';
+  const lines = MK && MK.ok ? ['Crypto + PAXG: Kraken', 'Gold, silver: gold-api.com', 'GBP rates: European Central Bank', 'Updated ' + hhmm(MK.fetched_at)] : ['Prices unavailable right now.', 'Screens say NO LIVE DATA', 'rather than guess.'];
+  lines.forEach((t, i) => g.fillText(t, 18, h * .42 + i * w / 20)); g.fillStyle = 'rgba(243,199,107,.8)'; g.fillText('Display only. Not financial advice.', 18, h * .9);
+}
+function paintScreen(sc) {
+  const c = sc.canvas, g = c.getContext('2d'), w = c.width, h = c.height, [k, sym, lbl] = sc.spec; g.clearRect(0, 0, w, h);
+  if (k === 'i') drawInfo(g, w, h);
+  else if (k === 'c') { const ch = chartOf(sym, lbl); if (ch && ch.candles && ch.candles.length > 2) { drawCandles(g, w, h, ch, sc.small); if (!sc.small) screenHead(g, w, NAMES[sym] + ' · ' + lbl, 'KRAKEN', ch.stale); } else if (sc.small) noData(g, w, h, null, ' '); else noData(g, w, h, NAMES[sym] + ' · ' + lbl); }
+  else { const q = quoteOf(sym); if (!q) noData(g, w, h, NAMES[sym]); else if (k === 'f') drawFx(g, w, h, q, NAMES[sym]); else drawQuote(g, w, h, q, NAMES[sym]); }
+  if (sc.tex) sc.tex.needsUpdate = true;
+}
+function marketScreen(w, h, spec, small) { const sc = { canvas: canvas(w, h, () => {}), spec, small }; paintScreen(sc); sc.tex = tex(sc.canvas); SCREENS.push(sc); return sc.tex; }
+function paintTicker() {
+  if (!TICKER) return; const c = TICKER.canvas, g = c.getContext('2d'), w = c.width, h = c.height; g.fillStyle = '#050505'; g.fillRect(0, 0, w, h); g.font = `500 34px ${MONO}`;
+  const qs = ((MK && MK.quotes) || []).filter((q) => q.sym !== 'PAXG'); let x = 10;
+  if (!qs.length) { g.fillStyle = 'rgba(233,237,245,.4)'; while (x < w) { const t = 'LIVE PRICES UNAVAILABLE · NOTHING SHOWN RATHER THAN GUESSED    '; g.fillText(t, x, 44); x += g.measureText(t).width; } TICKER.tex.needsUpdate = true; return; }
+  const parts = qs.map((q) => { const name = (NAMES[q.sym] || q.sym).split(' · ').pop(), px = q.sym.startsWith('GBP') ? q.price.toFixed(4) : fmtPx(q.price, q.currency); const up = q.change_pct != null && q.change_pct >= 0; const ch = q.change_pct == null ? '' : (up ? '▲ ' : '▼ ') + Math.abs(q.change_pct).toFixed(2) + '%'; return { name, px, ch, up, w: g.measureText(name).width + 14 + g.measureText(px).width + 12 + (ch ? g.measureText(ch).width : 0) + 56 }; });
+  let i = 0; while (x + parts[i % parts.length].w <= w) { const p = parts[i++ % parts.length]; g.fillStyle = '#f1cd86'; g.fillText(p.name, x, 44); x += g.measureText(p.name).width + 14; g.fillStyle = '#e9edf5'; g.fillText(p.px, x, 44); x += g.measureText(p.px).width + 12; if (p.ch) { g.fillStyle = p.up ? '#3fe08f' : '#ff5a64'; g.fillText(p.ch, x, 44); x += g.measureText(p.ch).width; } x += 56; }
+  TICKER.tex.needsUpdate = true;
+}
+async function refreshMarkets() { const m = await loadMarkets(); if (m) MK = m; SCREENS.forEach(paintScreen); paintTicker(); }
 function wrap(g, text, x, y, maxW, lh, maxLines) { const words = String(text || '').split(/\s+/); let line = '', n = 0; for (const w of words) { const t = line ? line + ' ' + w : w; if (g.measureText(t).width > maxW && line) { if (++n > maxLines - 1) { g.fillText(line.replace(/.{0,2}$/, '…'), x, y); return y + lh; } g.fillText(line, x, y); y += lh; line = w; } else line = t; } if (line) { g.fillText(line, x, y); y += lh; } return y; }
 // a project card, drawn like a lit glass display
 function cardCanvas(p, style = 'glass') {
@@ -399,9 +469,8 @@ function buildTrade(projects) {
   for (let x = r.x - 15; x <= r.x + 15; x += 1.2) box(.5, .5, r.d - .6, M.black, x, r.h - .3, r.z); for (let z = r.z - 9; z <= r.z + 9; z += 6) box(r.w - 2, .03, .05, M.ledSoft, r.x, r.h - .56, z);
   // the video wall: 6 x 3 chart screens, a gold ticker under it
   const vx = r.x + r.w / 2 - .3; box(.2, 6.4, 19, M.black, vx, 4.4, r.z);
-  for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) { const t = tex(chartCanvas(512, 288, i * 3 + j + 1, ['XAUUSD', 'BTCUSD', 'SOLUSD', 'US500', 'ETHUSD', 'GBPUSD'][(i + j) % 6] + '  ' + ['1H', '4H', '15M'][j])); const m = plane(2.95, 1.66, new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), vx - .12, 6.4 - j * 1.75, r.z - 7.5 + i * 3, -Math.PI / 2); }
-  const tk = canvas(2048, 64, (g, w, h) => { g.fillStyle = '#050505'; g.fillRect(0, 0, w, h); g.font = `500 34px ${MONO}`; let x = 10; const items = ['GOLD', 'BTC', 'SOL', 'S&P 500', 'ETH', 'NASDAQ', 'GBP/USD', 'OIL', 'SILVER', 'DOW']; seed = 11; while (x < w) { for (const it of items) { const up = rnd() > .45; g.fillStyle = '#f1cd86'; g.fillText(it, x, 44); x += g.measureText(it).width + 14; g.fillStyle = up ? '#3fe08f' : '#ff5a64'; const s = (up ? '▲ ' : '▼ ') + (rnd() * 2).toFixed(2); g.fillText(s, x, 44); x += g.measureText(s).width + 48; } } });
-  const tkt = tex(tk); tkt.wrapS = THREE.RepeatWrapping; plane(18.6, .55, new THREE.MeshBasicMaterial({ map: tkt, toneMapped: false }), vx - .12, 1.1, r.z, -Math.PI / 2); anim.push((t) => { tkt.offset.x = (t * .03) % 1; });
+  for (let i = 0; i < 6; i++) for (let j = 0; j < 3; j++) { const t = marketScreen(512, 288, WALL_SPEC[i * 3 + j]); plane(2.95, 1.66, new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), vx - .12, 6.4 - j * 1.75, r.z - 7.5 + i * 3, -Math.PI / 2); }
+  { const c = canvas(2048, 64, () => {}); const tkt = tex(c); tkt.wrapS = THREE.RepeatWrapping; TICKER = { canvas: c, tex: tkt }; paintTicker(); plane(18.6, .55, new THREE.MeshBasicMaterial({ map: tkt, toneMapped: false }), vx - .12, 1.1, r.z, -Math.PI / 2); anim.push((t) => { tkt.offset.x = (t * .03) % 1; }); }
   box(.06, .06, 19.2, M.led, vx - .14, 7.65, r.z); box(.06, .06, 19.2, M.led, vx - .14, .75, r.z);
   // trading desks: one per FIBY project, rows facing the wall
   const cols = 4, rows = Math.max(1, Math.ceil(projects.length / cols));
@@ -419,7 +488,7 @@ function buildTrade(projects) {
 function tradeDesk(p, x, z, i) {
   const g = new THREE.Group(); g.position.set(x, 0, z); scene.add(g);
   rbox(1.6, .07, 3.5, .03, M.black, 0, .76, 0, g); box(.02, .02, 3.5, M.gold, -.8, .76, 0, g); for (const zz of [-1.6, 1.6]) { box(1.3, .05, .06, M.chrome, 0, .05, zz, g); box(.06, .72, .06, M.chrome, -.55, .38, zz, g); box(.06, .72, .06, M.chrome, .55, .38, zz, g); } { const [c0] = st(p.status); box(1.4, .02, 3.3, new THREE.MeshBasicMaterial({ color: new THREE.Color(c0).multiplyScalar(.9) }), 0, .72, 0, g); } box(.05, .05, 3.4, M.black, .1, 4.4, 0, g); box(.04, .02, 3.3, M.ledWhite, .1, 4.36, 0, g); box(.01, 4.6, .01, M.chrome, .1, 6.7, -1.5, g); box(.01, 4.6, .01, M.chrome, .1, 6.7, 1.5, g);
-  const scr = []; for (let k = -1; k <= 1; k++) { const t = tex(chartCanvas(384, 224, i * 7 + k + 20)); const mon = plane(1.05, .62, new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), .25, 1.3, k * 1.08, Math.PI / 2, 0, g); mon.rotation.y = Math.PI / 2 - k * .25; box(.04, .66, 1.09, M.black, .22, 1.3, k * 1.08, g).rotation.y = -k * .25; scr.push(mon); }
+  const scr = []; for (let k = -1; k <= 1; k++) { const t = marketScreen(256, 150, ['c', ['BTC', 'ETH', 'SOL', 'PAXG'][(i + k + 4) % 4], ['1H', '4H', '1D'][(k + 1) % 3]], true); const mon = plane(1.05, .62, new THREE.MeshBasicMaterial({ map: t, toneMapped: false }), .25, 1.3, k * 1.08, Math.PI / 2, 0, g); mon.rotation.y = Math.PI / 2 - k * .25; box(.04, .66, 1.09, M.black, .22, 1.3, k * 1.08, g).rotation.y = -k * .25; scr.push(mon); }
   box(.06, .4, .06, M.chrome, .2, .96, 0, g);
   // the nameplate card faces the aisle
   const card = textPlane(cardCanvas(p, 'glass'), 1.5, .94, -.79, .42, 0, -Math.PI / 2, true, g); card.scale.set(1, 1, 1);
@@ -748,6 +817,7 @@ function openMeeting(roomName) {
   const when = el('div', 'mt-when', DATA ? `Snapshot ${new Date(DATA.snapshot).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}${DATA.stale ? ' · ' + Math.round(DATA.age_hours / 24) + ' days old, may be out of date' : ''}` : 'No data loaded');
   const x = el('button', 'cz-x', 'Stand up ×'); x.type = 'button'; x.addEventListener('click', () => { stand(); });
   head.append(t, when, x); m.append(head);
+  const mf = el('div', 'mt-money'); mf.append(el('p', 'mt-foot', 'Money this week: loading…')); m.append(mf); fillMoney(mf);
   const grid = el('div', 'mt-grid'); m.append(grid);
   const col = (title, cls) => { const c = el('section', 'mt-col ' + (cls || '')); c.append(el('h4', null, title)); grid.append(c); return c; };
   const item = (c, p, text, tone) => { const b = el('button', 'mt-item' + (tone ? ' ' + tone : '')); b.type = 'button'; b.append(el('b', null, p.name), el('span', null, text)); b.addEventListener('click', () => { openPanel(p); }); c.append(b); };
@@ -756,9 +826,25 @@ function openMeeting(roomName) {
   const c3 = col('3 · Next up'); pr.filter((p) => p.next).slice(0, 7).forEach((p) => item(c3, p, p.next));
   const c4 = col('4 · How each business stands', 'wide'); const tb = el('div', 'mt-table'); const hr = el('div', 'mt-tr th'); ['Business', 'Projects', 'Running', 'Testing', 'Needs you'].forEach((h2) => hr.append(el('span', null, h2))); tb.append(hr);
   ds.forEach((d) => { const ps = pr.filter((p) => p.district === d.id); const row = el('div', 'mt-tr'); const n = (s2) => ps.filter((p) => p.status === s2).length; [d.name, ps.length, n('run'), n('build'), n('needs')].forEach((v, i) => { const sp = el('span', i === 4 && v ? 'red' : '', String(v)); row.append(sp); }); tb.append(row); }); c4.append(tb);
-  const money = pr.flatMap((p) => (p.metrics || []).filter((mm) => /money/i.test(mm.label)).map((mm) => mm.value)); c4.append(el('p', 'mt-foot', (money.length ? 'Money in and out: ' + money.join(', ') + '. ' : '') + ((DATA && DATA.note) || 'Paper money and tests only. Nothing here is financial advice.')));
+  c4.append(el('p', 'mt-foot', (DATA && DATA.note) || 'Paper money and tests only. Nothing here is financial advice.'));
   const c5 = col('Meeting notes', 'notes'); const ta = el('textarea', 'mt-notes'); ta.placeholder = 'Jot down decisions and actions. Saved in this browser only.'; try { ta.value = localStorage.getItem(NOTES_KEY) || ''; } catch { /* */ } ta.addEventListener('input', () => { try { localStorage.setItem(NOTES_KEY, ta.value); } catch { /* */ } }); c5.append(ta);
   m.classList.add('on'); m.setAttribute('aria-hidden', 'false');
+}
+// money this week on the meeting board: read-only, from each business's own feed (/api/summary). Missing stays missing.
+const MSTL = { live: 'Live', stale: 'Stale', missing: 'Not connected', error: 'Error', demo: 'Sample' };
+function gbp(v, cur) { if (v == null) return '—'; const sym = { GBP: '£', USD: '$', EUR: '€' }[cur] || ''; const a = Math.abs(v); return (v < 0 ? '−' : '') + sym + a.toLocaleString('en-GB', { maximumFractionDigits: a >= 100 ? 0 : 2 }); }
+async function fillMoney(box) {
+  const api = body.dataset.summary; if (!api) { box.textContent = ''; return; }
+  let j = null; try { const r = await fetch(api, { credentials: 'same-origin', headers: { Accept: 'application/json' } }); j = r.ok ? await r.json() : null; } catch { /* offline */ }
+  box.textContent = ''; if (!j) { box.append(el('p', 'mt-foot', 'Money this week: couldn\'t load the numbers.')); return; }
+  const bs = j.businesses || [], cur = (bs[0] && bs[0].currency) || 'GBP', tw = (j.totals && j.totals.this_week) || {}, lw = (j.totals && j.totals.last_week) || {};
+  const rep = bs.filter((b) => b.status === 'live' || b.status === 'demo').length;
+  const row = el('div', 'mt-mrow'); row.append(el('b', null, 'Money this week' + (j.demo ? ' · SAMPLE DATA' : '')));
+  [['In', tw.money_in, lw.money_in], ['Out', tw.money_out, lw.money_out], ['Net', tw.net, lw.net]].forEach(([k, v, l]) => { const sp = el('span', null, k + ' ' + gbp(v, cur)); if (l != null) sp.append(el('small', null, ' (last week ' + gbp(l, cur) + ')')); row.append(sp); });
+  row.append(el('span', rep < bs.length ? 'warn' : '', rep + ' of ' + bs.length + ' reporting')); box.append(row);
+  const chips = el('div', 'mt-chips'); bs.forEach((b) => { const c = el('span', 'mt-chip ' + b.status, b.name + ': ' + (MSTL[b.status] || b.status) + (b.status === 'live' || b.status === 'demo' ? ' · ' + gbp((b.this_week || {}).net, b.currency) : '')); chips.append(c); });
+  if (body.dataset.money) { const a = el('a', 'mt-chip link', 'Open the money deck ›'); a.href = body.dataset.money; chips.append(a); }
+  box.append(chips);
 }
 function closeMeeting() { const m = $('#pl-meet'); m.classList.remove('on'); m.setAttribute('aria-hidden', 'true'); }
 function agendaCanvas(pr) {
@@ -778,7 +864,8 @@ async function loadData() {
 }
 async function start() {
   try { await Promise.all([document.fonts.load(`500 40px Cinzel`), document.fonts.load(`500 20px Mono`), document.fonts.load(`400 20px Inter`), document.fonts.load(`600 20px Inter`)]); } catch { /* fonts are optional */ }
-  DATA = await loadData();
+  [DATA, MK] = await Promise.all([loadData(), loadMarkets()]);
+  if (!DEMO && body.dataset.markets) setInterval(refreshMarkets, 2 * 60 * 1000);
   const pr = (DATA && DATA.projects) || [], ds = (DATA && DATA.districts) || [];
   const groups = {}; pr.forEach((p) => { (groups[p.district] = groups[p.district] || []).push(p); });
   const roomOf = { hq: 'board', fiby: 'trade', betting: 'lounge', studio: 'studio' };
@@ -801,7 +888,8 @@ async function start() {
     fragmentShader: 'uniform sampler2D tDiffuse;uniform float uT;uniform float uV;varying vec2 vUv;float h(vec2 p){return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453);}void main(){vec4 c=texture2D(tDiffuse,vUv);vec3 col=c.rgb;float l=dot(col,vec3(.2126,.7152,.0722));col=mix(vec3(l),col,1.08);col*=vec3(1.03,1.0,.95);col=mix(col,col*col*(3.-2.*col),.18);vec2 d=vUv-.5;float v=1.-dot(d,d)*uV;col*=v;col+=(h(vUv*vec2(1920.,1080.)+uT)-.5)*.018;gl_FragColor=vec4(col,c.a);}' });
   composer.addPass(GRADE);
   resize(); addEventListener('resize', resize);
-  $('#pl-state').textContent = DATA ? (DATA.stale ? `SNAPSHOT ${Math.round(DATA.age_hours / 24)}D OLD` : 'LIVE SNAPSHOT') : 'NO DATA';
+  { const days = DATA ? Math.round(DATA.age_hours / 24) : 0, stEl = $('.pl-state'); $('#pl-state').textContent = DATA ? (DATA.stale ? `DATA ${days} ${days === 1 ? 'DAY' : 'DAYS'} OLD` : 'LIVE SNAPSHOT') : 'NO DATA';
+    if (stEl) { stEl.classList.toggle('stale', !DATA || !!DATA.stale || !!DATA.source_error); stEl.classList.toggle('old', !DATA || (DATA.stale && days >= 7)); if (DATA) stEl.title = 'Project map snapshot ' + hhmm(DATA.snapshot) + (DATA.stale ? ', older than 48 hours, so it may be out of date.' : '') + (DATA.source_error ? ' ' + DATA.source_error : ''); } }
   // arrival: up the drive, through the doors, into the hall
   const intro = new URL(location.href).searchParams.get('at');
   camera.position.set(0, 3.2, 150); setLook(camera.position, new THREE.Vector3(0, 9, 15));
@@ -847,4 +935,8 @@ $('#pl-skip') && $('#pl-skip').addEventListener('click', () => { if (cam.fly) ca
 document.querySelectorAll('[data-pl=fs]').forEach((b) => b.addEventListener('click', () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); }));
 document.querySelectorAll('[data-pl=pause]').forEach((b) => b.addEventListener('click', () => { paused = !paused; b.textContent = paused ? '▶ Play' : '❚❚ Pause'; }));
 document.querySelectorAll('[data-pl=rooms]').forEach((b) => b.addEventListener('click', () => body.classList.toggle('menu-open')));
+function plMenu(on) { const m = $('#pl-menu'), b = $('[data-pl=menu]'); if (!m) return; on = on == null ? m.hidden : on; m.hidden = !on; if (b) b.setAttribute('aria-expanded', String(on)); }
+document.querySelectorAll('[data-pl=menu]').forEach((b) => b.addEventListener('click', () => plMenu()));
+$('#pl-menu') && $('#pl-menu').addEventListener('click', (e) => { if (e.target.closest('button[data-pl], a')) plMenu(false); });
+addEventListener('keydown', (e) => { if (e.key === 'Escape') plMenu(false); });
 start();

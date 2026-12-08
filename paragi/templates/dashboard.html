@@ -3,13 +3,14 @@
 {% block body_class %}deck{% endblock %}
 {% block body %}
 <header class="topbar">
-  <a class="brand" href="{{ url_for('dashboard') }}" aria-label="Paragi Ltd home">
+  <a class="brand" href="{{ url_for('dashboard') }}" aria-label="Paragi HQ">
     <img src="{{ url_for('static', filename='img/paragi-mark.png') }}" alt="">
     <span class="brand-word">PARAGI</span>
   </a>
   <nav class="nav" aria-label="Sections">
-    <a class="nav-item active" href="{{ url_for('dashboard') }}" aria-current="page">Overview</a>
-    {% if has_blueprint('hq') %}<a class="nav-item" href="/hq">Paragi HQ</a>{% endif %}
+    {% if has_blueprint('hq') %}<a class="nav-item" href="/hq/">◇ Paragi HQ</a>{% endif %}
+    <a class="nav-item active" href="{{ url_for('money') }}" aria-current="page">£ Money</a>
+    {% if has_blueprint('hq') %}<a class="nav-item" href="/hq/?view=palace">♛ Palace</a>{% endif %}
   </nav>
   <div class="topbar-right">
     <span class="clock" id="clock" title="UK time">--:--</span>
@@ -78,6 +79,14 @@
       <ul class="feed" id="wl"></ul>
     </section>
 
+    {% if has_blueprint('hq') %}
+    <section class="panel markets" aria-labelledby="mk-h" id="markets" data-api="/hq/api/markets">
+      <div class="panel-head"><h2 id="mk-h">Markets</h2><span class="count" id="mk-when">Loading…</span></div>
+      <ul class="mk-list" id="mk-list"></ul>
+      <p class="mk-note">Live prices from Kraken, gold-api.com and the European Central Bank. For display only, not financial advice.</p>
+    </section>
+    {% endif %}
+
     <section class="panel links" aria-labelledby="links-h">
       <div class="panel-head"><h2 id="links-h">Quick links</h2></div>
       <div class="link-groups" id="links"></div>
@@ -103,4 +112,5 @@
 {% block scripts %}
 <script src="{{ url_for('static', filename='fx.js') }}?v=2" defer></script>
 <script src="{{ url_for('static', filename='paragi.js') }}?v=2" defer></script>
+{% if has_blueprint('hq') %}<script src="{{ url_for('static', filename='markets.js') }}?v=1" defer></script>{% endif %}
 {% endblock %}
