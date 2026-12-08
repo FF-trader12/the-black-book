@@ -1,0 +1,50 @@
+/* Paragi Motors: the driving HUD, the on-screen controls and the "get in" button. Shares the Palace palette. */
+body.driving #pl-act,body.driving #pl-rooms,body.driving .pl-hint,body.driving #pl-map,body.driving #pl-title,body.driving #pl-panel,body.driving .dv-enter{opacity:0;pointer-events:none}
+.dv-hud{position:fixed;inset:0;z-index:18;pointer-events:none;font-family:var(--mono,ui-monospace,monospace);color:var(--ink,#f1ece4)}
+.dv-hud[hidden]{display:none}
+.dv-hud button{pointer-events:auto}
+.dv-speedo{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);width:230px;padding:14px 18px 12px;border:1px solid var(--line,rgba(214,177,106,.28));border-radius:14px;background:linear-gradient(180deg,rgba(10,9,8,.72),rgba(10,9,8,.5));backdrop-filter:blur(10px);display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto auto;column-gap:12px;align-items:end;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+.dv-rpm{grid-column:1/3;height:6px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden;margin-bottom:10px}
+.dv-rpm-fill{display:block;height:100%;width:var(--r,0%);background:linear-gradient(90deg,#7a5a2a,var(--gold,#d6b16a) 60%,#ffe2a6);transition:width .06s linear}
+.dv-rpm.red .dv-rpm-fill{background:linear-gradient(90deg,var(--gold,#d6b16a),#ff5a3a)}
+.dv-gear{grid-row:2/4;font:600 44px/1 var(--serif,serif);font-style:normal;color:var(--gold,#d6b16a);min-width:32px;text-align:center}
+.dv-sp{font:600 46px/1 Inter,system-ui,sans-serif;letter-spacing:-.02em;text-align:right;font-variant-numeric:tabular-nums}
+.dv-unit{font-size:10px;letter-spacing:.3em;color:var(--mut,rgba(233,228,218,.62));text-align:right;grid-column:2}
+.dv-kmh{position:absolute;right:18px;top:24px;font-size:10px;letter-spacing:.12em;color:var(--mut,rgba(233,228,218,.62))}
+.dv-lap{position:absolute;right:18px;top:72px;min-width:210px;padding:12px 14px;border:1px solid var(--line,rgba(214,177,106,.28));border-radius:10px;background:rgba(10,9,8,.6);backdrop-filter:blur(8px);display:flex;flex-direction:column;gap:3px}
+.dv-lap b{font:600 26px/1.1 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.dv-lap span{font-size:12px;letter-spacing:.06em;font-variant-numeric:tabular-nums}
+.dv-lap small{font-size:10px;letter-spacing:.12em;color:var(--mut,rgba(233,228,218,.62))}
+.dv-lap .dv-lap-h{color:var(--gold,#d6b16a);letter-spacing:.2em}
+.dv-btns{position:absolute;left:18px;top:72px;display:flex;flex-direction:column;gap:8px;align-items:flex-start}
+.dv-out{border-color:var(--gold,#d6b16a)}
+.dv-keys-btn{position:absolute;left:18px;bottom:28px}
+.dv-keys{position:absolute;left:18px;bottom:72px;padding:12px 14px;border:1px solid var(--line,rgba(214,177,106,.28));border-radius:10px;background:rgba(10,9,8,.72);backdrop-filter:blur(8px);display:none;min-width:250px}
+.dv-keys.on{display:block}
+.dv-keys p{margin:3px 0;display:flex;gap:10px;font-size:12px;align-items:center}
+.dv-keys kbd{min-width:84px;font:600 11px var(--mono,monospace);color:var(--gold,#d6b16a);border:1px solid var(--line,rgba(214,177,106,.28));border-radius:4px;padding:2px 6px;text-align:center}
+.dv-mini{position:absolute;right:18px;bottom:28px;width:170px;height:170px}
+.dv-enter{position:fixed;z-index:17;left:50%;bottom:92px;transform:translateX(-50%);font-size:12px;padding:13px 20px;border-color:var(--gold,#d6b16a);background:rgba(30,22,12,.78);box-shadow:0 0 30px rgba(214,177,106,.25);animation:dvPulse 2s ease-in-out infinite}
+.dv-enter[hidden]{display:none}
+@keyframes dvPulse{50%{box-shadow:0 0 44px rgba(214,177,106,.45)}}
+.dv-pad{position:absolute;inset:auto 0 0 0;height:46vh;pointer-events:none}
+.dv-pad[hidden]{display:none}
+.dv-t{pointer-events:auto;touch-action:none;user-select:none;-webkit-user-select:none;appearance:none;border:1px solid rgba(214,177,106,.45);background:rgba(10,9,8,.5);color:var(--ink,#f1ece4);font:600 13px var(--mono,monospace);letter-spacing:.12em;border-radius:16px;backdrop-filter:blur(6px)}
+.dv-t.on{background:rgba(214,177,106,.35);border-color:var(--gold2,#f3dfb0)}
+.dv-steer{position:absolute;left:max(14px,env(safe-area-inset-left));bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:12px}
+.dv-steer .dv-t{width:84px;height:84px;font-size:28px;border-radius:50%}
+.dv-pedals{position:absolute;right:max(14px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));display:flex;gap:10px;align-items:flex-end}
+.dv-gas{width:86px;height:130px}.dv-brake{width:78px;height:92px}.dv-hb{width:58px;height:58px;font-size:11px}
+@media (pointer:coarse),(max-width:760px){
+  .dv-speedo{bottom:auto;top:60px;left:auto;right:10px;transform:none;width:150px;padding:8px 11px 7px;column-gap:8px}
+  .dv-sp{font-size:30px}.dv-gear{font-size:28px;min-width:22px}.dv-kmh{display:none}.dv-rpm{margin-bottom:6px}
+  .dv-mini{width:92px;height:92px;right:10px;top:150px;bottom:auto}
+  .dv-btns{top:60px;left:10px;gap:6px}.dv-btns .pl-btn{padding:7px 9px;font-size:9.5px;letter-spacing:.1em}
+  .dv-lap{top:236px;left:10px;right:auto;min-width:0;padding:7px 10px;gap:1px}.dv-lap b{font-size:17px}.dv-lap span{font-size:11px}.dv-lap small:last-child{display:none}.dv-lap .dv-lap-h{font-size:8.5px}
+  .dv-keys,.dv-keys-btn{display:none}
+  .dv-enter{bottom:120px;max-width:92vw;white-space:normal;line-height:1.5}
+  .dv-steer{gap:10px}.dv-steer .dv-t{width:74px;height:74px;font-size:24px}
+  .dv-pedals{display:grid;grid-template-columns:auto auto;grid-template-rows:auto auto;gap:8px;align-items:end}
+  .dv-hb{grid-column:1;grid-row:1;width:66px;height:44px;justify-self:center}.dv-brake{grid-column:1;grid-row:2;width:66px;height:84px}.dv-gas{grid-column:2;grid-row:1/3;width:74px;height:136px}
+}
+@media (min-width:2200px){.dv-speedo{transform:translateX(-50%) scale(1.3);transform-origin:bottom center}.dv-lap,.dv-btns{transform:scale(1.2);transform-origin:top right}.dv-btns{transform-origin:top left}.dv-mini{width:230px;height:230px}}

@@ -6,6 +6,7 @@
 <meta name="robots" content="noindex,nofollow">
 <title>Paragi Palace</title>
 <link rel="stylesheet" href="{{ url_for('hq.static', filename='palace/palace.css') }}?v=5">
+<link rel="stylesheet" href="{{ url_for('hq.static', filename='palace/drive.css') }}?v=1">
 </head>
 <body class="palace" data-api="{{ url_for('hq.api_map') }}" data-home="{{ url_for('hq.page') }}" data-markets="{{ url_for('hq.api_markets') }}" data-summary="{{ links.summary }}" data-money="{{ links.money }}" data-me="{{ url_for('hq.api_me') }}" data-presence="{{ url_for('hq.api_presence') }}" data-chat="{{ url_for('hq.api_chat') }}" data-demo="{{ '1' if demo else '' }}">
 <canvas id="pl-gl" aria-label="Paragi Palace, a 3D walk-through of every Paragi business"></canvas>

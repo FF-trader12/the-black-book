@@ -59,7 +59,7 @@ def demo_summary():
 
 def palace(out, gh_path=None):
     """The walk-through Paragi Palace (three.js, bundled in static/palace/palace.js)."""
-    css = (HQ / "static/palace/palace.css").read_text()
+    css = (HQ / "static/palace/palace.css").read_text() + "\n" + (HQ / "static/palace/drive.css").read_text()
     css = re.sub(r"url\(\.\./fonts/([^)]+)\)", lambda m: f"url({b64(HQ / 'static/fonts' / m.group(1), 'font/woff2')})", css)
     tpl = (HQ / "templates/hq_palace.html").read_text()
     body = tpl[tpl.index('<canvas id="pl-gl"'):tpl.index("<noscript>")]
