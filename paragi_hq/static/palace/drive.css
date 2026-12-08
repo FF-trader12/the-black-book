@@ -89,3 +89,26 @@ body.in-shop .dv-hud,body.in-shop .dv-enter,body.in-shop #pl-act,body.in-shop #p
   .dv-chip.sw{width:34px;height:34px}
 }
 @media (min-width:2200px){.dv-shop{width:440px;font-size:15px}.dv-chip{font-size:14px}}
+/* the private jet: flight HUD and the board button */
+.jt-hud{position:fixed;inset:0;z-index:18;pointer-events:none;font-family:var(--mono,ui-monospace,monospace);color:var(--ink,#f1ece4)}
+.jt-hud[hidden]{display:none}
+.jt-hud button{pointer-events:auto}
+.jt-box{position:absolute;left:50%;bottom:28px;transform:translateX(-50%);display:flex;gap:22px;padding:12px 20px;border:1px solid var(--line,rgba(214,177,106,.28));border-radius:14px;background:linear-gradient(180deg,rgba(18,16,12,.82),rgba(8,8,9,.86));backdrop-filter:blur(10px);box-shadow:0 10px 40px rgba(0,0,0,.45)}
+.jt-col{display:flex;flex-direction:column;align-items:flex-start;min-width:84px}
+.jt-col small{font-size:10px;letter-spacing:.22em;color:var(--gold,#d6b16a)}
+.jt-col b{font:600 34px/1.1 Inter,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.jt-col .jt-u{color:var(--mut,rgba(233,228,218,.62));letter-spacing:.3em}
+.jt-tc{min-width:130px}
+.jt-thr{display:block;width:130px;height:8px;margin:10px 0 8px;border-radius:4px;background:rgba(255,255,255,.08);overflow:hidden}
+.jt-thr i{display:block;height:100%;width:var(--t,0%);background:linear-gradient(90deg,#7a5a2a,var(--gold,#d6b16a) 60%,#ffe2a6);transition:width .08s linear}
+.jt-gear{color:var(--ink,#f1ece4)!important}
+.jt-tip{position:absolute;left:50%;bottom:122px;transform:translateX(-50%);font:500 13px Inter,sans-serif;color:var(--ink,#f1ece4);text-shadow:0 1px 6px rgba(0,0,0,.8);white-space:nowrap}
+.jt-keys{bottom:28px!important}
+.jt-pad[hidden]{display:none}
+.jt-stick{position:absolute;left:16px;bottom:24px;display:grid;grid-template-columns:repeat(3,62px);grid-template-rows:repeat(3,62px);gap:4px}
+.jt-stick .jt-u1{grid-column:2;grid-row:1}.jt-stick .jt-l{grid-column:1;grid-row:2}.jt-stick .jt-r{grid-column:3;grid-row:2}.jt-stick .jt-d{grid-column:2;grid-row:3}
+.jt-thrpad{position:absolute;right:16px;bottom:24px;display:flex;flex-direction:column;gap:8px}
+.jt-thrpad .dv-t{width:120px;height:70px;font-size:12px}
+body.flying .jt-board{display:none}
+.jt-board{bottom:140px}
+@media (pointer:coarse),(max-width:760px){.jt-box{bottom:auto;top:64px;left:auto;right:8px;transform:none;flex-direction:column;gap:6px;padding:8px 12px}.jt-col{min-width:0}.jt-col b{font-size:20px}.jt-tc{min-width:0}.jt-thr{width:96px;margin:6px 0 4px}.jt-tip{bottom:auto;top:268px;white-space:normal;text-align:center;width:90vw}.jt-keys{display:none!important}.jt-btns .pl-btn{font-size:10px;padding:8px 10px}}

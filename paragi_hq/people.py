@@ -121,7 +121,12 @@ PAINT_RE = re.compile(r"^[A-Za-z ]{1,24}$")
 
 def clean_car(raw):
     """The car someone is driving round the estate, if any: a known model, a paint name and where it is."""
-    if not isinstance(raw, dict) or raw.get("m") not in CAR_MODELS:
+    if not isinstance(raw, dict):
+        return None
+    if raw.get("m") == "jet":  # the private jet: it flies further out than the cars drive, and has height, pitch and bank
+        return {"m": "jet", "p": "", "x": _num(raw.get("x"), -4000, 4000), "z": _num(raw.get("z"), -4000, 4000), "y": _num(raw.get("y"), 0, 3000),
+                "h": _num(raw.get("h"), -1000, 1000), "a": _num(raw.get("a"), -1.2, 1.2), "b": _num(raw.get("b"), -1.2, 1.2), "v": _num(raw.get("v"), -60, 120), "k": ""}
+    if raw.get("m") not in CAR_MODELS:
         return None
     paint = raw.get("p") if isinstance(raw.get("p"), str) and PAINT_RE.match(raw.get("p")) else ""
     return {"m": raw["m"], "p": paint, "x": _num(raw.get("x"), -800, 800), "z": _num(raw.get("z"), -800, 800),

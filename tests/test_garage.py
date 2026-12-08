@@ -13,7 +13,7 @@ from paragi_hq import people
 ROOT = Path(__file__).resolve().parents[1]
 FRONT = ROOT / "paragi_hq/frontend"
 BUNDLE = (ROOT / "paragi_hq/static/palace/palace.js").read_text()
-NEW = {n: (FRONT / n).read_text() for n in ("cars.js", "estate.js", "drive.js", "workshop.js")}
+NEW = {n: (FRONT / n).read_text() for n in ("cars.js", "estate.js", "drive.js", "workshop.js", "jet.js")}
 
 
 @pytest.fixture
@@ -103,3 +103,27 @@ def test_workshop_ships_with_upgrades_saved_per_person():
 def test_drive_css_has_the_workshop_panel():
     css = (ROOT / "paragi_hq/static/palace/drive.css").read_text()
     assert ".dv-shop{" in css and ".dv-chip" in css and "body.in-shop" in css
+
+
+def test_private_jet_airfield_and_flight_ship():
+    j = NEW["jet.js"]
+    assert "PARAGI AVIATION" in BUNDLE and "Board the Paragi jet" in BUNDLE
+    assert "buildAirfield" in NEW["estate.js"] and "AIRFIELD" in NEW["estate.js"]
+    assert "export function buildJet" in j and "export function makeJet" in j
+    assert "AudioContext" in j  # the turbine sound is made in code
+    assert "userData.dyn = 1" in j  # it moves, so it must not be merged into the static batches
+    d = NEW["drive.js"]
+    assert "jet.tick(" in d and "jet.presence()" in d
+
+
+def test_presence_passes_a_clean_jet_record():
+    c = people.clean_car({"m": "jet", "x": 9999, "z": -50, "y": 99999, "h": 1, "a": 5, "b": -5, "v": 400, "evil": "<x>"})
+    assert c == {"m": "jet", "p": "", "x": 4000.0, "z": -50.0, "y": 3000.0, "h": 1.0, "a": 1.2, "b": -1.2, "v": 120.0, "k": ""}
+
+
+def test_scenery_and_textures_scale_with_quality():
+    e = NEW["estate.js"]
+    assert "buildScenery" in e and "QLEVEL" in e
+    assert "QLEVEL" in (FRONT / "palace.js").read_text().split("makeEstate({", 1)[1].split("})", 1)[0]
+    assert "bumpMap" in e  # asphalt, concrete and hangar metal catch the light
+    assert "clearcoatNormalMap" in NEW["cars.js"]  # orange peel in the clear coat, metallic flake in the paint
