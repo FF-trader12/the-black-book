@@ -49,6 +49,14 @@ def lab(out, gh_path=None):
     print(out, round(len(html) / 1024), "KB")
 
 
+def demo_summary():
+    """Sample money for the preview only (clearly marked SAMPLE): the same demo the dashboard shows with PARAGI_DEMO on."""
+    import os
+    os.environ["PARAGI_DEMO"] = "1"
+    from paragi import sources
+    return sources.summary(use_cache=False)
+
+
 def palace(out, gh_path=None):
     """The walk-through Paragi Palace (three.js, bundled in static/palace/palace.js)."""
     css = (HQ / "static/palace/palace.css").read_text()
@@ -59,11 +67,15 @@ def palace(out, gh_path=None):
     body = re.sub(r"\{\{ url_for\('static', filename='img/paragi-mark.png'\) \}\}", mark, body)
     body = re.sub(r'<form class="pl-out".*?</form>', '', body, flags=re.S)
     body = re.sub(r"\{\{ url_for\('hq.page'\) \}\}", "#", body)
+    body = re.sub(r"\{% if links\.money %\}(.*?)\{% endif %\}", lambda m: m.group(1).replace("{{ links.money }}", "#"), body, flags=re.S)
+    body = re.sub(r"\{% if .*?%\}.*?\{% endif %\}", "", body, flags=re.S).replace("{{ me.name }}", "Owner")
+    body = re.sub(r"<form method=\"post\".*?</form>", "", body, flags=re.S)
     js = (HQ / "static/palace/palace.js").read_text().replace("</script", "<\\/script")
+    summary = "data:application/json;base64," + base64.b64encode(json.dumps(demo_summary()).encode()).decode()
     html = f"""<!DOCTYPE html>
 <html lang="en-GB"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Paragi Palace preview</title><style>{css}</style></head>
-<body class="palace" data-api="/hq/api/map" data-home="#" data-demo="1">
+<body class="palace" data-api="/hq/api/map" data-home="#" data-demo="1" data-summary="{summary}" data-money="#">
 {body}<script type="application/json" id="hq-static">{payload(gh_path)}</script>
 <script type="module">{js}</script>
 </body></html>"""

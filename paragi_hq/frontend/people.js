@@ -165,7 +165,7 @@ export function makePeople(o) {
 
   return {
     start, tick, claim, release, mountTable, unmountTable, openPicker: () => openPicker(false),
-    get ready() { return ready; }, get me() { return me; }, get isOwner() { return !me || me.owner; }, get others() { return others; },
+    get ready() { return ready; }, get look() { return look; }, get me() { return me; }, get isOwner() { return !me || me.owner; }, get others() { return others; },
     set onSeat(f) { onSeat = f; }, toggleWho() { const l = document.getElementById('pl-who-list'); if (!l) return; l.hidden = !l.hidden; renderWho(); },
   };
 }
