@@ -51,6 +51,8 @@
       else if (n.kind === 'c') openPanel(n, i);
     };
     G.onenter = function (n) { if (n.sys) { kidsFor(n); if (!panels.some(function (P) { return P.node === n; })) openPanel(n, G.N.indexOf(n), true); } };
+    var cityOn = (function () { try { var v = localStorage.getItem('hq_city'); if (v !== null) return v === '1'; } catch (e) {} return !!body.dataset.city; })();
+    G.setCity(cityOn); cityBtn(cityOn);
     G.active = true; G.mount($('ho-stage'), true); onReveal(function () { G.intro && G.intro(); });
     window.__hqlab = { G: G, D: D, openPanel: openPanel, find: find };
   }
@@ -145,6 +147,7 @@
     if (k === 'fs') { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen && document.documentElement.requestFullscreen(); }
     else if (k === 'pause') { paused = !paused; b.textContent = paused ? '▶ Play' : '❚❚ Pause'; }
     else if (k === 'tune') tunePanel();
+    else if (k === 'city' && G) { var on = !G.city; G.setCity(on); cityBtn(on); try { localStorage.setItem('hq_city', on ? '1' : '0'); } catch (e) {} tx('City mode', on ? 'Skyscrapers, rooftop offices and sky traffic' : 'Classic map'); }
     else if (k === 'money') moneyPanel();
     else if (k === 'code') codePanel();
     else if (k === 'menu') { toggleMenu(); return; }
@@ -155,6 +158,7 @@
     on = on == null ? m.hidden : on; m.hidden = !on; if (btn) btn.setAttribute('aria-expanded', String(on));
   }
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') toggleMenu(false); });
+  function cityBtn(on) { var b = document.querySelector('[data-ho=city]'); if (b) { b.textContent = on ? '◆ City: on' : '◇ City: off'; b.setAttribute('aria-pressed', on); } }
   function tunePanel() {
     var ex = panels.find(function (P) { return P.key === 'tune'; }); if (ex) { closePanel(ex); return; }
     var el = document.createElement('section'); el.className = 'ho-panel';
